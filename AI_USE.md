@@ -20,4 +20,4 @@ The application also uses Claude at runtime. It reads attendance messages, scann
 
 ## Walkthrough
 
-I used Codex to edit the walkthrough and Fish Audio’s Adrian voice for the English narration. The chat segment is labelled as an earlier verified interaction. During recording, the new request did not display a citation within the recording window.
+I used Codex to edit the walkthrough and Fish Audio’s Cody voice for the English narration. The chat segment is labelled as an earlier verified interaction. During recording, the new request did not display a citation within the recording window.
