@@ -294,7 +294,11 @@ def source_records(r):
             yield "payroll_code", c["code"], c
     from .contracts import pdf_text
     for path in sorted((s.data_dir / "contracts").glob("*.pdf")):
-        yield "contract_document", path.name, {"file": path.name, "text": pdf_text(path)}
+        try:
+            text = pdf_text(path)
+        except Exception:  # noqa: BLE001 - reported by load_contracts; the record keeps the file name only
+            text = ""
+        yield "contract_document", path.name, {"file": path.name, "text": text}
     for row in r.exceptions.rows:
         yield "exception", f"{row.source}|{row.record_ref}|{row.issue}"[:400], asdict(row)
 

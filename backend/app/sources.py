@@ -1,6 +1,7 @@
 """Readers for the client files in DATA_DIR. Each returns plain records with a source reference."""
 
 import csv
+import io
 import re
 from dataclasses import dataclass
 from datetime import date, datetime, timedelta
@@ -71,45 +72,60 @@ def _int(text: str | None) -> int:
         return 0
 
 
-def read_roster(data_dir: Path) -> list[RosterRow]:
+ROSTER_REQUIRED = ("employee_id", "last_name", "first_name", "job_class", "union_member", "home_location",
+                   "department", "shift", "employment_type", "hire_date", "status")
+
+
+def _sniff(text: str) -> str:
+    first = text.splitlines()[0] if text else ""
+    return max(",;\t|", key=first.count)
+
+
+def read_roster(data_dir: Path, issues: list[str] | None = None) -> list[RosterRow]:
     path = data_dir / "hr" / "hr_roster.csv"
     out = []
-    with path.open(encoding="utf-8-sig") as f:
-        reader = csv.DictReader(f)
-        reader.fieldnames = [h.strip().lower() for h in reader.fieldnames]
-        rows = [{k: (v or "").strip() for k, v in raw.items() if k} for raw in reader]
-        dayfirst = day_first([r.get(c, "") for r in rows for c in ("hire_date", "termination_date")])
+    text = path.read_text(encoding="utf-8-sig")
+    reader = csv.DictReader(io.StringIO(text), delimiter=_sniff(text))
+    reader.fieldnames = [re.sub(r"[\s-]+", "_", h.strip().lower()) for h in reader.fieldnames]
+    missing = [c for c in ROSTER_REQUIRED if c not in reader.fieldnames]
+    if missing and issues is not None:
+        issues.append(f"hr_roster.csv has no {', '.join(missing)} column; those fields are blank for everyone")
+    rows = [{k: (v or "").strip() for k, v in raw.items() if k} for raw in reader]
+    for r in rows:
+        for c in missing:
+            r[c] = ""
+    dayfirst = day_first([r.get(c, "") for r in rows for c in ("hire_date", "termination_date")])
 
-        def when(text):
-            try:
-                return parse_date_in_order(text, dayfirst)
-            except ValueError:
-                return None
+    def when(text):
+        try:
+            return parse_date_in_order(text, dayfirst)
+        except ValueError:
+            return None
 
-        for i, r in enumerate(rows, start=2):
-            sick_col = next((k for k in r if k.startswith("sick_days_remaining")), None)
-            clinic_col = next((k for k in r if k.startswith("clinic_day_used")), None)
-            etype = r["employment_type"].upper()
-            out.append(RosterRow(
-                employee_id=r["employee_id"].upper(),
-                last_name=r["last_name"],
-                first_name=r["first_name"],
-                middle_initial=r.get("middle_initial", ""),
-                job_class=r["job_class"].title(),
-                union_member=flag(r["union_member"]),
-                local_member_no=r.get("local_member_no", ""),
-                home_location=r["home_location"].upper(),
-                department=norm_dept(r["department"]),
-                shift=SHIFTS.get(r["shift"].upper(), r["shift"].upper()),
-                employment_type=EMPLOYMENT_TYPES.get(etype, etype),
-                hire_date=when(r["hire_date"]),
-                status=r["status"].upper(),
-                termination_date=when(r.get("termination_date")),
-                sick_days_remaining=_int(r[sick_col]) if sick_col else 0,
-                clinic_day_used=flag(r[clinic_col]) if clinic_col else False,
-                primary_language=r.get("primary_language", ""),
-                ref=f"hr_roster.csv:{i}",
-            ))
+    for i, r in enumerate(rows, start=2):
+        sick_col = next((k for k in r if k.startswith("sick_days_remaining")), None)
+        clinic_col = next((k for k in r if k.startswith("clinic_day_used")), None)
+        etype = r["employment_type"].upper()
+        out.append(RosterRow(
+            employee_id=r["employee_id"].upper(),
+            last_name=r["last_name"],
+            first_name=r["first_name"],
+            middle_initial=r.get("middle_initial", ""),
+            job_class=r["job_class"].title(),
+            union_member=flag(r["union_member"]),
+            local_member_no=r.get("local_member_no", ""),
+            home_location=r["home_location"].upper(),
+            department=norm_dept(r["department"]),
+            shift=SHIFTS.get(r["shift"].upper(), r["shift"].upper()),
+            employment_type=EMPLOYMENT_TYPES.get(etype, etype),
+            hire_date=when(r["hire_date"]),
+            status=r["status"].upper(),
+            termination_date=when(r.get("termination_date")),
+            sick_days_remaining=_int(r[sick_col]) if sick_col else 0,
+            clinic_day_used=flag(r[clinic_col]) if clinic_col else False,
+            primary_language=r.get("primary_language", ""),
+            ref=f"hr_roster.csv:{i}",
+        ))
     return out
 
 
@@ -191,7 +207,12 @@ def read_punches(data_dir: Path, issues: list[str] | None = None) -> tuple[list[
     for path in sorted(ta.glob("*punch*.csv")):
         with path.open(encoding="utf-8-sig") as f:
             reader = csv.DictReader(f)
-            cols = {k: next(c for c in names if c in reader.fieldnames) for k, names in PUNCH_COLUMNS.items()}
+            cols = {k: next((c for c in names if c in reader.fieldnames), None) for k, names in PUNCH_COLUMNS.items()}
+            if missing := [names[0] for k, names in PUNCH_COLUMNS.items() if cols[k] is None]:
+                if issues is None:
+                    raise ValueError(f"{path.name} has no {', '.join(missing)} column")
+                issues.append(f"{path.name}: no {', '.join(missing)} column; file not read")
+                continue
             rows += [(path, i, r, cols) for i, r in enumerate(reader, start=2)]
     texts = [r[cols["at"]] for _, _, r, cols in rows]
     dayfirst = day_first([date_part(t) for t in texts if not _punch_aware(t)])
@@ -258,32 +279,49 @@ def read_callout_log(data_dir: Path) -> list[CalloutLogRow]:
     return read_callout_log_with_issues(data_dir)[0]
 
 
+def _col_key(h) -> str:
+    return re.sub(r"[^a-z]", "", str(h).lower()) if h is not None else ""
+
+
 def read_callout_log_with_issues(data_dir: Path) -> tuple[list[CalloutLogRow], list[tuple[int, str]]]:
     path = next((data_dir / "callouts").glob("*.xlsx"), None)
     if path is None:
         return [], []
     ws = openpyxl.load_workbook(path, data_only=True).worksheets[0]
     rows = list(ws.iter_rows(values_only=True))
-    header = [str(h).strip() if h is not None else "" for h in rows[0]]
-    idx = {h: i for i, h in enumerate(header)}
+    # header cells matched ignoring case, spaces and punctuation ('Taken By', 'TAKEN_BY', 'taken by:')
+    keys = [[_col_key(h) for h in r] for r in rows]
+    start = next((i for i, k in enumerate(keys) if {"time", "caller", "message"} <= set(k)), None)
+    if start is None:
+        return [], [(1, f"{path.name}: no header row with Time, Caller and Message columns")]
+    idx = {k: i for i, k in enumerate(keys[start]) if k}
+
+    def cell(r, key):
+        i = idx.get(key)
+        return r[i] if i is not None and i < len(r) else None
+
     out, skipped = [], []
-    for n, r in enumerate(rows[1:], start=2):
+    for n, r in enumerate(rows[start + 1:], start=start + 2):
         if not any(r):
             continue
-        logged_time = _cell_time_or_none(r[idx["Time"]])
+        logged_time = _cell_time_or_none(cell(r, "time"))
         if logged_time is None:
             skipped.append((n, "no time in the Time column"))
             continue
-        logged = datetime.combine(_cell_date(r[idx["Date"]]), logged_time)
+        try:
+            logged = datetime.combine(_cell_date(cell(r, "date")), logged_time)
+        except ValueError as e:
+            skipped.append((n, f"date not readable: {e}"))
+            continue
         out.append(CalloutLogRow(
             row=n,
             logged_at=logged,
-            taken_by=str(r[idx.get("Taken By")] or "").strip(),
-            channel=str(r[idx["Channel"]] or "").strip(),
-            vm_received=_vm_time(r[idx["VM Received"]], logged) if "VM Received" in idx else None,
-            caller=str(r[idx["Caller"]] or "").strip(),
-            message=str(r[idx["Message"]] or "").strip(),
-            sent_to_ops=str(r[idx.get("Sent to Ops")] or "").strip() if "Sent to Ops" in idx else "",
+            taken_by=str(cell(r, "takenby") or "").strip(),
+            channel=str(cell(r, "channel") or "").strip(),
+            vm_received=_vm_time(cell(r, "vmreceived"), logged) if "vmreceived" in idx else None,
+            caller=str(cell(r, "caller") or "").strip(),
+            message=str(cell(r, "message") or "").strip(),
+            sent_to_ops=str(cell(r, "senttoops") or "").strip(),
         ))
     return out, skipped
 
@@ -359,7 +397,9 @@ def read_labor_budget(data_dir: Path) -> list[BudgetRow]:
         return []
     ws = openpyxl.load_workbook(path, data_only=False).worksheets[0]
     rows = list(ws.iter_rows(values_only=True))
-    start = next(i for i, r in enumerate(rows) if r and r[0] == "Building")
+    start = next((i for i, r in enumerate(rows) if r and _col_key(r[0]) == "building"), None)
+    if start is None:
+        return []
     out = []
     for n, r in enumerate(rows[start + 1:], start=start + 2):
         if not r or not r[0] or not r[2]:  # blank or subtotal rows

@@ -148,13 +148,37 @@ def run(s: Settings, store=None) -> RunResult:
     return res
 
 
+def _report(snap, kind: str, ent: str, period: str, xlog) -> str | None:
+    """A report the finance API did not return is an exception row, not a crash."""
+    key = f"{kind}/{ent}/{period}"
+    text = snap.reports.get(key)
+    if not text or not text.strip():
+        xlog.add(f"{ent}/{kind}", key, f"{kind} report for {ent} {period} not returned by the finance API",
+                 "figures from this report left out", 0.0)
+        return None
+    return text
+
+
+def _read_report(parse, ent: str, text: str, bad: list[str], xlog, kind: str) -> list:
+    """A report whose header cannot be found is reported and left out."""
+    try:
+        return parse(ent, text, bad)
+    except StopIteration:
+        xlog.add(f"{ent}/{kind}", kind, f"{kind} report for {ent} has no recognisable header row",
+                 "report left out; check its layout", 0.0)
+        return []
+
+
 def process(s: Settings, snap: ApiSnapshot, reader, payroll, store=None) -> RunResult:
     xlog = ExceptionLog()
     out = s.output_dir
     out.mkdir(parents=True, exist_ok=True)
 
     # ---------------------------------------------------------------- local files
-    roster = read_roster(s.data_dir)
+    roster_issues: list[str] = []
+    roster = read_roster(s.data_dir, roster_issues)
+    for issue in roster_issues:
+        xlog.add("hr_roster.csv", "header", issue, "continued with those fields blank", 0.0)
     punch_issues: list[str] = []
     punches, ta_codes = read_punches(s.data_dir, punch_issues)
     if not s.period:
@@ -174,6 +198,9 @@ def process(s: Settings, snap: ApiSnapshot, reader, payroll, store=None) -> RunR
         xlog.add("area_manager_chat", f"line {line}", f"message header not readable: {text[:120]}",
                  "message not processed; needs manual entry", 0.0)
     budget = read_labor_budget(s.data_dir)
+    if not budget and any((s.data_dir / "labor_budget").glob("*.xlsx")):
+        xlog.add("labor_budget", "header", "labor budget has no header row starting with 'Building'",
+                 "continued without the budget", 0.0)
     terms, wages = load_contracts(s.data_dir / "contracts", end, xlog, reader)
 
     pafs = []
@@ -190,36 +217,37 @@ def process(s: Settings, snap: ApiSnapshot, reader, payroll, store=None) -> RunR
     payroll_codes = {c["code"] for c in snap.payroll_codes}
     invoice_lines, later_lines, ar_docs, gl_lines = [], [], [], []
     for ent in [e["entity_code"] for e in snap.entities]:
-        inv_text = snap.reports[f"INV_REG/{ent}/{s.period}"]
         bad: list[str] = []
-        lines = parse_invoice_register(ent, inv_text, bad)
-        total = register_total(inv_text)
-        if total is not None and sum(l.amount for l in lines) != total:
-            xlog.add(f"{ent}/INV_REG", ent, f"parsed lines {sum(l.amount for l in lines)} != report total {total}",
-                     "lines used as parsed", 0.3)
-        invoice_lines += lines
+        if inv_text := _report(snap, "INV_REG", ent, s.period, xlog):
+            lines = _read_report(parse_invoice_register, ent, inv_text, bad, xlog, "INV_REG")
+            total = register_total(inv_text)
+            if total is not None and sum(l.amount for l in lines) != total:
+                xlog.add(f"{ent}/INV_REG", ent, f"parsed lines {sum(l.amount for l in lines)} != report total {total}",
+                         "lines used as parsed", 0.3)
+            invoice_lines += lines
         if nxt := snap.reports.get(f"INV_REG/{ent}/{next_period(s.period)}"):
-            later_lines += parse_invoice_register(ent, nxt, bad)
-        ar_text = snap.reports[f"AR_OPEN/{ent}/{s.period}"]
-        docs = parse_ar_open(ar_text, bad)
+            later_lines += _read_report(parse_invoice_register, ent, nxt, bad, xlog, "INV_REG")
+        if ar_text := _report(snap, "AR_OPEN", ent, s.period, xlog):
+            docs = _read_report(lambda _e, t, b: parse_ar_open(t, b), ent, ar_text, bad, xlog, "AR_OPEN")
+            if (n := ar_record_count(ar_text)) is not None and n != len(docs):
+                xlog.add(f"{ent}/AR_OPEN", ent, f"parsed {len(docs)} records, report says {n}", "records used as parsed", 0.3)
+            ar_docs += docs
         for issue in bad:
             xlog.add(f"{ent}/finance", issue.split(":")[0], f"report row could not be read: {issue}",
                      "row left out; check the report", 0.0)
-        if (n := ar_record_count(ar_text)) is not None and n != len(docs):
-            xlog.add(f"{ent}/AR_OPEN", ent, f"parsed {len(docs)} records, report says {n}", "records used as parsed", 0.3)
-        ar_docs += docs
-        gl = parse_gl_labor(ent, snap.reports[f"GL_LABOR/{ent}/{s.period}"])
-        for row in gl.unparsed:
-            xlog.add(f"{ent}/GL_LABOR", row[:60], "GL line looks like data but could not be read",
-                     "not counted in labor cost; check the report layout", 0.0)
-        for dept, tot in gl.dept_totals.items():
-            parsed = sum(l.amount for l in gl.lines if l.dept == dept)
-            if parsed != tot:
-                xlog.add(f"{ent}/GL_LABOR", dept, f"parsed {parsed} != department total {tot}", "lines used as parsed", 0.3)
-        if gl.entity_total is not None and sum(l.amount for l in gl.lines) != gl.entity_total:
-            xlog.add(f"{ent}/GL_LABOR", ent, f"parsed {sum(l.amount for l in gl.lines)} != entity total {gl.entity_total}",
-                     "lines used as parsed", 0.3)
-        gl_lines += gl.lines
+        if gl_text := _report(snap, "GL_LABOR", ent, s.period, xlog):
+            gl = parse_gl_labor(ent, gl_text)
+            for row in gl.unparsed:
+                xlog.add(f"{ent}/GL_LABOR", row[:60], "GL line looks like data but could not be read",
+                         "not counted in labor cost; check the report layout", 0.0)
+            for dept, tot in gl.dept_totals.items():
+                parsed = sum(l.amount for l in gl.lines if l.dept == dept)
+                if parsed != tot:
+                    xlog.add(f"{ent}/GL_LABOR", dept, f"parsed {parsed} != department total {tot}", "lines used as parsed", 0.3)
+            if gl.entity_total is not None and sum(l.amount for l in gl.lines) != gl.entity_total:
+                xlog.add(f"{ent}/GL_LABOR", ent, f"parsed {sum(l.amount for l in gl.lines)} != entity total {gl.entity_total}",
+                         "lines used as parsed", 0.3)
+            gl_lines += gl.lines
     seen_lines = {l.ref for l in invoice_lines}
     later_lines = [l for l in later_lines if l.ref not in seen_lines]
 

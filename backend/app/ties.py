@@ -40,12 +40,12 @@ def tie_outs(r) -> list[Tie]:
     s = r.settings
     ties: list[Tie] = []
     period_lines = [l for l in r.invoice_lines if l.service_period == s.period]
-    ties.append(Tie("revenue", "all buildings", "sum of building revenue", sum(k.revenue for k in r.kpis.values()),
-                    f"invoice lines with service period {s.period}", sum(l.amount for l in period_lines), True,
+    ties.append(Tie("revenue", "all buildings", "sum of building revenue", sum((k.revenue for k in r.kpis.values()), Decimal(0)),
+                    f"invoice lines with service period {s.period}", sum((l.amount for l in period_lines), Decimal(0)), True,
                     [{"source": "invoice_line", "ref": l.ref} for l in period_lines]))
     ties.append(Tie("labor cost", "all buildings", "sum of building labor cost",
-                    sum(k.labor_cost for k in r.kpis.values()), "GL labor, both entities",
-                    sum(g.amount for g in r.gl_lines), True,
+                    sum((k.labor_cost for k in r.kpis.values()), Decimal(0)), "GL labor, both entities",
+                    sum((g.amount for g in r.gl_lines), Decimal(0)), True,
                     [{"source": "gl_line", "ref": g.ref} for g in r.gl_lines]))
 
     # labor vs workforce: straight-time GL wages against what the roster and wage schedule predict
@@ -64,7 +64,7 @@ def tie_outs(r) -> list[Tie]:
                     expected += 8 * (r.wages.base_rate(e.hr.job_class, e.hr.union_member, e.hr.employment_type, d) or 0)
                     if e.id not in staff:
                         staff.append(e.id)
-        ties.append(Tie("labor vs workforce", b.name, "GL straight time + paid leave", sum(g.amount for g in lines),
+        ties.append(Tie("labor vs workforce", b.name, "GL straight time + paid leave", sum((g.amount for g in lines), Decimal(0)),
                         f"scheduled shifts x 8 h x {s.period_end.year} rate", expected, False,
                         [{"source": "gl_line", "ref": g.ref} for g in lines]
                         + [{"source": "employee", "ref": i} for i in staff]))

@@ -340,7 +340,11 @@ def load_contracts(contract_dir: Path, period_end: date, log: ExceptionLog, read
     terms: list[BuildingTerms] = []
     amendments, wage = [], None
     for path in sorted(contract_dir.glob("*.pdf")):
-        text = pdf_text(path)
+        try:
+            text = pdf_text(path)
+        except Exception as e:  # noqa: BLE001 - pypdf raises many types on a damaged file
+            log.add(path.name, path.name, f"PDF could not be opened: {type(e).__name__}: {e}", "document skipped", 0.0)
+            continue
         head = _flat(text[:600]).upper()
         title = head[:200]
         if "WAGE SCHEDULE" in head:

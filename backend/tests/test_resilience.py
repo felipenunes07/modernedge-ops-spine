@@ -45,3 +45,89 @@ def add_punch(line):
 def test_a_missing_or_damaged_input_is_reported_and_the_run_finishes(tmp_path, damage, says):
     res = run(tmp_path, damage)
     assert says in issues(res).lower()
+
+
+def run_with_snapshot(tmp_path, damage_snapshot):
+    import json
+    snap = tmp_path / "snap"
+    shutil.copytree(SNAP, snap)
+    f = snap / "api_snapshot.json"
+    j = json.loads(f.read_text(encoding="utf-8"))
+    damage_snapshot(j)
+    f.write_text(json.dumps(j), encoding="utf-8")
+    s = Settings(data_dir=DATA, output_dir=tmp_path / "out", period="2026-10", payroll_mode="dry-run")
+    return process(s, ApiSnapshot.load(snap), FixtureReader(), FakePayroll([]))
+
+
+@needs_sample
+@pytest.mark.parametrize("report", ["AR_OPEN", "GL_LABOR", "INV_REG"])
+def test_a_finance_report_the_api_did_not_return_is_reported_and_the_run_finishes(tmp_path, report):
+    def drop(j):
+        for k in [k for k in j["reports"] if k.startswith(report)]:
+            j["reports"].pop(k)
+    res = run_with_snapshot(tmp_path, drop)
+    assert report in issues(res)
+
+
+def corrupt(rel):
+    return lambda d: (d / rel).write_bytes(b"not a pdf at all")
+
+
+def restyle_call_log_headers(d):
+    import openpyxl
+    p = next((d / "callouts").glob("*.xlsx"))
+    wb = openpyxl.load_workbook(p)
+    for c in wb.worksheets[0][1]:
+        if c.value:
+            c.value = str(c.value).upper().replace(" ", "_")
+    wb.save(p)
+
+
+def edit(rel, fn):
+    def damage(d):
+        p = d / rel
+        p.write_text(fn(p.read_text(encoding="utf-8-sig")), encoding="utf-8")
+    return damage
+
+
+@needs_sample
+@pytest.mark.parametrize("damage, says", [
+    (corrupt("contracts/MSA_Halcyon_Properties.pdf"), "PDF could not be opened"),
+    (corrupt("contracts/CBA_Appendix_Wage_Schedule.pdf"), "wage schedule"),
+])
+def test_a_corrupt_pdf_is_reported_and_the_run_finishes(tmp_path, damage, says):
+    assert says.lower() in issues(run(tmp_path, damage)).lower()
+
+
+@needs_sample
+@pytest.mark.parametrize("damage", [
+    restyle_call_log_headers,
+    edit("hr/hr_roster.csv", lambda t: t.replace(",", ";")),
+])
+def test_restyled_headers_and_separators_read_the_same(tmp_path, damage):
+    assert len(run(tmp_path, damage).submissions) == 52
+
+
+@needs_sample
+@pytest.mark.parametrize("damage, says", [
+    (edit("hr/hr_roster.csv", lambda t: t.replace("hire_date", "date_of_hire")), "hire_date"),
+    (edit("time_attendance/ta_punches_2026-10-01_to_2026-10-18.csv", lambda t: t.replace("punch_type", "direction")), "punch_type"),
+])
+def test_a_missing_required_column_is_reported_and_the_run_finishes(tmp_path, damage, says):
+    assert says in issues(run(tmp_path, damage))
+
+
+def rename_budget_header(d):
+    import openpyxl
+    p = next((d / "labor_budget").glob("*.xlsx"))
+    wb = openpyxl.load_workbook(p)
+    for row in wb.worksheets[0].iter_rows():
+        for c in row:
+            if c.value == "Building":
+                c.value = "Site"
+    wb.save(p)
+
+
+@needs_sample
+def test_a_labor_budget_without_its_header_is_reported_and_the_run_finishes(tmp_path):
+    assert "labor budget" in issues(run(tmp_path, rename_budget_header))
