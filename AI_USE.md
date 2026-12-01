@@ -22,7 +22,8 @@
 - **One-command startup from a fresh clone.** `docker compose up --build` produced all output files and served the interface.
 - **The interface, checked in a browser on real data.** Clicking a figure opens its source records. The building view showed people on vacation as "no punch"; that was a bug, and it was found and fixed this way.
 
-## Not verified at the time of writing
+## Live provider validation
 
-- **Model extraction of the real messages.** A fresh provider-backed run is still pending. Its decisions can be checked by comparing `output/payroll_submissions.csv` with `backend/tests/golden/expected_absences.csv`, mapping payroll IDs to HR IDs first.
-- **Chatbot answers on the real data.** These need the API key too.
+Codex ran the application against the supplied sample with an empty extraction cache, a fresh Postgres database and an empty instance of the assessment payroll service. The pipeline made 75 live Anthropic extraction calls. All 52 decisions matched the reference by source, employee, date, code and disposition. Payroll confirmed 50 eight-hour submissions as POSTED, with matching IDs and zero duplicates. Two absences stayed in review. A second run reused the extraction cache and sent zero model requests and zero payroll submissions. The building KPI and AR aging CSVs and all 31 backup notes matched the reference outputs.
+
+The chatbot identified the largest filled coverage shift awaiting an invoice as P-1020-040 at $558.84. The coverage record confirmed the amount and the cited dispatch record opened successfully. Asked for the outdoor temperature at that building at a specific time, the chatbot reported that the records could not answer.
