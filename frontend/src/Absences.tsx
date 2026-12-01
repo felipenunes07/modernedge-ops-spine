@@ -99,7 +99,7 @@ export function Absences({ initial, onOpen, onJourney, run }: {
       { key: "failed", label: "Payroll failures", caption: "Failed, rejected or voided" },
     ];
     return <div className="task-page pay-page">
-      <PageHead title="Absences and payroll" actions={<a className="btn" href="#/review">Open review queue <Icon name="arrow" size={15}/></a>}>
+      <PageHead title="Absences and payroll" actions={<><a className="btn ghost" href="#/runs/payroll">Payroll write history</a> <a className="btn" href="#/review">Open review queue <Icon name="arrow" size={15}/></a></>}>
         {run ? "Service period " + run.period + " · Last run in " + run.summary.payroll_mode + " mode" : "Absence decisions and payroll receipts"}
         {matchedWithoutReadback > 0 && <span className="cell-detail">
           The dry run matched {matchedWithoutReadback} {matchedWithoutReadback === 1 ? "absence" : "absences"} to existing payroll receipts and skipped final-status readback.
@@ -131,10 +131,12 @@ export function Absences({ initial, onOpen, onJourney, run }: {
               <td className="tnum">{h === null ? "Unknown" : h < 0 ? "After start" : h.toFixed(1) + " h"}</td>
               <td><Code code={a.code} /> <small className="cell-detail">{a.kind?.toLowerCase().replaceAll("_", " ") ?? "Unclassified"}</small></td>
               <td><Badge tone={status.tone}>{status.label}</Badge>
+                {matches(status.key, "review") && a.reason && <small className="cell-detail">{a.reason}</small>}
                 {a.submission_id && a.submission_id !== "DRY-RUN" && <small className="cell-detail mono">{a.submission_id}</small>}
                 {matches(status.key, "review") && <a className="pay-row-action" href={"#/review/" + a.id}>Review case <Icon name="arrow" size={12}/></a>}
               </td>
               <td><SourcesLink title={sourceName(a.source) + " · " + a.source_ref} refs={[{ source: a.source, ref: a.source_ref }, { source: a.source + "_extraction", ref: a.source_ref }]} onOpen={onOpen} label={sourceName(a.source)} />
+                {a.extraction_confidence != null && <small className="cell-detail">Model reading · {Math.round(a.extraction_confidence*100)}% confidence</small>}
                 <button className="pay-row-action" onClick={() => onJourney(a.id)}>View journey <Icon name="arrow" size={12}/></button></td>
             </tr>;
           })}

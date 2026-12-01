@@ -1,7 +1,8 @@
-import { KeyboardEvent, useEffect, useMemo, useState } from "react";
+import { KeyboardEvent, useEffect, useMemo, useRef, useState } from "react";
 import { FinancialExplanation } from "./FinancialExplanation";
-import { api, FinancialProof, Ref, SourceRecord } from "./api";
+import { api, SourceProof, Ref, SourceRecord } from "./api";
 import { Drawer, Icon, money } from "./ui";
+import { AskEvidence, displayFigure, FigureCalculation, MetricGuide } from "./MetricGuide";
 import "./evidence.css";
 
 const LABELS: Record<string, string> = {
@@ -74,7 +75,8 @@ function navigateRows(event: KeyboardEvent<HTMLDivElement>) {
   rows[next]?.focus();
 }
 
-export function SourcePanel({ title, refs, proof, onClose }: { title: string; refs: Ref[]; proof?: FinancialProof; onClose: () => void }) {
+export function SourcePanel({ title, refs, proof, period, onClose }: { title: string; refs: Ref[]; proof?: SourceProof; period?: string; onClose: () => void }) {
+  const recordsList = useRef<HTMLDivElement>(null);
   const requested = useMemo(() => [...new Map(refs.map(ref => [recordKey(ref), ref])).values()]
     .sort((a, b) => sourceLabel(a.source).localeCompare(sourceLabel(b.source)) || a.ref.localeCompare(b.ref, undefined, { numeric: true })), [refs]);
   const [records, setRecords] = useState<Map<string, SourceRecord> | null>(null);
@@ -116,16 +118,33 @@ export function SourcePanel({ title, refs, proof, onClose }: { title: string; re
   const visible = matches.slice(0, limit);
   const missing = entries.filter(entry => !entry.record).length;
 
+  const metric = proof?.metric ?? (proof?.kind === "margin" ? "gross_margin" : "unbilled_coverage_dollars");
+  let value = "";
+  if (proof?.kind === "figure") value = displayFigure(metric, proof.value);
+  if (proof?.kind === "coverage") value = displayFigure(metric, proof.selected ?? proof.amount);
+  if (proof?.kind === "margin") {
+    const laborKnown = proof.labor !== "" && Number.isFinite(Number(proof.labor));
+    const margin = Number(proof.revenue) - Number(proof.labor);
+    value = !laborKnown ? "Pending allocation" : metric === "gross_margin_pct" && !Number(proof.revenue) ? "No revenue" :
+      displayFigure(metric, metric === "gross_margin_pct" ? margin / Number(proof.revenue) : margin);
+  }
   return <Drawer onClose={onClose} head={<>
     <div className="eyebrow">Source evidence</div><h2 className="source-origin">{title}</h2>
     <div className="small muted">{requested.length} source record{requested.length === 1 ? "" : "s"}</div>
   </>}>
-    {proof && <FinancialExplanation proof={proof} refs={requested} onOpen={(name, links) => setSupport({title:name,refs:links})}/>}
+    {proof?.kind === "figure" && <FigureCalculation proof={proof} refs={requested} records={records}/>}
+    {proof?.kind === "figure" && proof.tie && <section className="metric-tie"><h3>Portfolio reconciliation</h3>
+      <p>{proof.tie.left_label} {money(proof.tie.left)} · {proof.tie.right_label} {money(proof.tie.right)} · difference {money(proof.tie.diff)}.</p>
+      {proof.tie.refs.length > 0 && <button className="link small" onClick={()=>setSupport({title:"Portfolio reconciliation · "+proof.tie!.check,refs:proof.tie!.refs})}>Reconciliation records</button>}</section>}
+    {proof && proof.kind !== "figure" && <FinancialExplanation proof={proof} refs={requested} onOpen={(name, links) => setSupport({title:name,refs:links})}/>}
+    {proof ? <MetricGuide metric={metric} scope={proof.scope ?? proof.building} period={period} value={value}
+      onRecords={requested.length && records ? () => { recordsList.current?.focus(); recordsList.current?.scrollIntoView({block:"start"}); } : undefined}/>
+      : <p className="metric-raw-ask"><AskEvidence subject={title} records={requested} period={period}/></p>}
     {error ? <div className="card load-error" role="alert"><strong>Could not load the records.</strong>
       <span className="muted">{error}</span><button className="btn ghost sm" onClick={() => setAttempt(value => value + 1)}>Retry</button></div>
     : !records ? <p className="small muted" role="status">Loading source records…</p>
     : !requested.length ? <p className="empty">No contributing records are available for this selection.</p>
-    : <div className="source-explorer">
+    : <div className="source-explorer" tabIndex={-1} ref={recordsList} aria-label="Contributing source records">
       <div className="source-filters">
         <label>Find a record<input type="search" aria-label="Search source records" placeholder="Record ID or text" value={search}
           onChange={event => { setSearch(event.target.value); setLimit(PAGE_SIZE); }} /></label>
@@ -156,6 +175,6 @@ export function SourcePanel({ title, refs, proof, onClose }: { title: string; re
       </div>
       {visible.length < matches.length && <button className="btn ghost sm" onClick={() => setLimit(value => value + PAGE_SIZE)}>Show {Math.min(PAGE_SIZE, matches.length - visible.length)} more records</button>}
     </div>}
-    {support && <SourcePanel title={support.title} refs={support.refs} onClose={() => setSupport(null)}/>}
+    {support && <SourcePanel title={support.title} refs={support.refs} period={period} onClose={() => setSupport(null)}/>}
   </Drawer>;
 }

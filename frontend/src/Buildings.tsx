@@ -40,7 +40,7 @@ function BuildingDirectory({ rows, current, select, onOpen }: { rows: KpiRow[]; 
     <table><thead><tr><th>Building</th><th>Roster</th><th>Unbilled</th></tr></thead>
       <tbody>{rows.map(r => <tr key={r.building} className={r.building === current ? "selected" : ""}>
         <td><button translate="no" aria-pressed={r.building === current} onClick={() => select(r.building)}>{r.building}</button></td>
-        <td><button className={r.figures.headcount_variance < 0 ? "deficit" : ""} aria-label={`${r.building} staffing records`} onClick={() => onOpen(`${r.building} · staffing`, r.refs.headcount_variance ?? [])}>{r.figures.active_headcount} / {r.figures.contracted_headcount}</button></td>
+        <td><button className={r.figures.headcount_variance < 0 ? "deficit" : ""} aria-label={`${r.building} staffing records`} onClick={() => onOpen(`${r.building} · staffing`, r.refs.headcount_variance ?? [], kpiProof(r, "headcount_variance"))}>{r.figures.active_headcount} / {r.figures.contracted_headcount}</button></td>
         <td><button aria-label={`${r.building} unbilled coverage records`} onClick={() => onOpen(`${r.building} · unbilled coverage`, r.refs.unbilled_coverage_dollars ?? [], kpiProof(r, "unbilled_coverage_dollars"))}>{money(r.figures.unbilled_coverage_dollars)}</button></td>
       </tr>)}</tbody>
     </table>
@@ -181,7 +181,7 @@ export function Buildings({ selected, select, onOpen, onJourney }: { selected: s
             <header className="site-header">
               <div><div className="site-client">{k.client}</div><h1 translate="no">{k.building}</h1>
                 <p>{k.pricing === "COST_PLUS" ? "Cost-plus agreement" : "Fixed monthly fee"}<span>·</span>
-                  <button onClick={() => onOpen(`${k.building} · contracted posts`, k.refs.contracted_headcount ?? [])}>{k.figures.contracted_headcount} contracted posts <Icon name="link" size={12}/></button>
+                  <button onClick={() => onOpen(`${k.building} · contracted posts`, k.refs.contracted_headcount ?? [], kpiProof(k, "contracted_headcount"))}>{k.figures.contracted_headcount} contracted posts <Icon name="link" size={12}/></button>
                 </p>
               </div>
               {picker}

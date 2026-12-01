@@ -16,6 +16,7 @@ import anthropic
 from pydantic import BaseModel, ValidationError
 
 from .config import Settings
+from . import run_events as observe
 
 log = logging.getLogger(__name__)
 T = TypeVar("T", bound=BaseModel)
@@ -49,12 +50,20 @@ def strict_schema(model: type[BaseModel]) -> dict:
     return schema
 
 
+def _sdk_attempt(request):
+    # Stainless marks automatic transport retries; validation retries are counted separately below.
+    if request.headers.get("x-stainless-retry-count", "0").isdigit() and int(request.headers.get("x-stainless-retry-count", "0")):
+        observe.count("model_calls")
+        observe.count("model_retries")
+
+
 class Llm:
     def __init__(self, s: Settings):
         self.s = s
         self.cache_dir = s.llm_cache_dir
         self.cache_dir.mkdir(parents=True, exist_ok=True)
-        self.client = anthropic.Anthropic(api_key=s.anthropic_api_key, max_retries=4) if s.anthropic_api_key else None
+        self.client = anthropic.Anthropic(api_key=s.anthropic_api_key, max_retries=4,
+            http_client=anthropic.DefaultHttpxClient(event_hooks={"request": [_sdk_attempt]})) if s.anthropic_api_key else None
         self.calls = 0
 
     def _key(self, *parts) -> str:
@@ -68,13 +77,18 @@ class Llm:
         key = self._key(self.s.model, system, cache_parts, schema)
         cached = self.cache_dir / f"{key}.json"
         if cached.exists():
-            return out.model_validate_json(cached.read_text(encoding="utf-8"))
+            parsed = out.model_validate_json(cached.read_text(encoding="utf-8"))
+            observe.count("model_cache_hits")
+            return parsed
         if self.client is None:
             raise ModelServiceUnavailable("ANTHROPIC_API_KEY is required for uncached inputs")
 
         last_error = None
         for _attempt in range(3):
             self.calls += 1
+            observe.count("model_calls")
+            if _attempt:
+                observe.count("model_retries")
             try:
                 resp = self._create(schema, system, content)
             except anthropic.APIError as e:

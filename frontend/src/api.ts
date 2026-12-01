@@ -1,8 +1,15 @@
 export type Ref = { source: string; ref: string };
 
-export type FinancialProof =
+export type FigureKey = Exclude<keyof KpiFigures, "building"> | "ar_aging";
+export type FinancialProof = (
   | { kind: "coverage"; amount: string | number }
-  | { kind: "margin"; revenue: string | number; labor: string | number; pooled?: boolean };
+  | { kind: "margin"; revenue: string | number; labor: string | number; pooled?: boolean }) & { metric?: FigureKey; building?: string; scope?: string; selected?: string | number };
+
+export type OperationalProof = { kind: "operations"; metric: "callout_rate" | "fill_rate"; building?: string; figure?: "callout_shifts" | "scheduled_shifts" | "callout_rate"; initial?: "scheduled" | "unfilled" };
+export type FigureProof = { kind: "figure"; metric: FigureKey; value: string | number; figures?: KpiFigures; building?: string; scope?: string; tie?: Tie };
+export type SourceProof = FinancialProof | FigureProof;
+export type MetricProof = SourceProof | OperationalProof;
+export type MetricDefinition = { definition: string; formula: string; basis: string; sources: string[]; decision: string; decision_heading: string; decision_url: string; official?: boolean };
 
 export type KpiFigures = {
   building: string;
@@ -27,17 +34,22 @@ export type KpiRow = {
   building: string;
   client: string;
   pricing: string;
-  figures: KpiFigures;
-  refs: Partial<Record<keyof KpiFigures, Ref[]>>;
+  figures: KpiFigures & { filled_postings: number; postings: number };
+  refs: Partial<Record<keyof KpiFigures | "filled_postings", Ref[]>>;
 };
 
-export function kpiProof(row: KpiRow, key: keyof KpiFigures): FinancialProof | undefined {
+export function kpiProof(row: KpiRow, key: keyof KpiRow["refs"]): MetricProof | undefined {
+  if (key === "callout_rate" || key === "callout_shifts" || key === "scheduled_shifts") {
+    return { kind: "operations", metric: "callout_rate", figure: key, building: row.building, initial: key === "scheduled_shifts" ? "scheduled" : undefined };
+  }
+  if (key === "fill_rate") return { kind: "operations", metric: "fill_rate", building: row.building };
   if (key === "gross_margin" || key === "gross_margin_pct") {
-    return { kind: "margin", revenue: row.figures.revenue, labor: row.figures.labor_cost };
+    return { kind: "margin", metric: key, building: row.building, revenue: row.figures.revenue, labor: row.figures.labor_cost };
   }
   if (key === "unbilled_coverage_dollars" || key === "unbilled_coverage_count") {
-    return { kind: "coverage", amount: row.figures.unbilled_coverage_dollars };
+    return { kind: "coverage", metric: key, selected: row.figures[key], building: row.building, amount: row.figures.unbilled_coverage_dollars };
   }
+  if (key !== "building" && key !== "filled_postings") return { kind: "figure", metric: key, value: row.figures[key], building: row.building, figures: row.figures };
 }
 
 export type Tie = {
@@ -72,6 +84,7 @@ export type Coverage = {
   position: string | null;
   covering_name: string | null;
   fill_type: string | null;
+  overtime_dollars?: number | null;
   base_rate: number | null;
   burden: number | null;
   billable: number | null;
@@ -127,6 +140,8 @@ export type Absence = {
   final_status: string | null;
   reason: string;
   confidence: number;
+  extraction_confidence?: number | null;
+  notice_scenarios?: Record<"on_time"|"late",{received_at:string;code:string|null;rule:string;reason:string|null}> | null;
   received_at: string | null;
   received_basis: string;
   message: string;
@@ -148,6 +163,7 @@ async function req<T>(path: string, init?: RequestInit): Promise<T> {
 }
 
 export const api = {
+  definitions: () => req<{ document: string; metrics: Partial<Record<FigureKey, MetricDefinition>> }>("/api/definitions"),
   run: () => req<RunInfo>("/api/run"),
   kpis: () => req<{ buildings: KpiRow[]; ar_aging: ArBucket[]; clients: Client[] }>("/api/kpis"),
   coverage: () => req<Coverage[]>("/api/coverage"),

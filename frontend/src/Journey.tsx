@@ -1,4 +1,5 @@
 import type { ReactNode } from "react";
+import { useState } from "react";
 import { Absence, Coverage, Ref, SourceRecord } from "./api";
 import { payrollOutcome, sourceName } from "./Absences";
 import { Badge, Code, CODE_LABEL, Drawer, hhmm, money, OpenRefs, Person, SourcesLink, shortDate } from "./ui";
@@ -26,6 +27,18 @@ export async function loadJourney(id: number): Promise<JourneyData> {
 }
 
 export const stamp = (v: string | null) => v ? shortDate(v) + " " + hhmm(v) : "Time unknown";
+function NoticePreview({entry}:{entry:Absence}) {
+  const [which,setWhich]=useState<"late"|"on_time">("on_time");
+  const choices=entry.notice_scenarios;
+  if (!choices) return null;
+  const selected=choices[which];
+  return <details className="pay-disclosure"><summary>Test the notice threshold</summary>
+    <p>Hold earlier settled absences and eligibility constant. Change only the notice time for this shift.</p>
+    <label>Simulated notice <select aria-label="Simulated notice" value={which} onChange={e=>setWhich(e.target.value as typeof which)}>
+      <option value="on_time">4 hours before start</option><option value="late">3 hours 59 minutes before start</option>
+    </select></label><p aria-live="polite">{stamp(selected.received_at)} · <Code code={selected.code}/> {selected.rule}</p>
+    <small>{selected.reason || "Preview only. Any payroll review holds still apply."}</small></details>;
+}
 export function confidence(value: unknown) {
   if (typeof value !== "number" || !Number.isFinite(value) || value < 0 || value > 1) return "Unknown";
   return Math.round(value * 100) + "%";
@@ -102,6 +115,7 @@ export function Journey({ id, onClose, onOpen }: { id: number; onClose: () => vo
         <Step n={4} title="Notice and coding rule" onOpen={onOpen} warn={!a.code}>
           <div className="small">Notice given · <b>{hours === null ? "Unknown" : hours < 0 ? Math.abs(hours).toFixed(1) + " h after shift start" : hours.toFixed(1) + " h before shift start"}</b></div>
           <div className="small"><Code code={a.code}/> {a.code ? CODE_LABEL[a.code] ?? a.code : "No code proposed"}</div><p className="small muted">{a.rule || "No coding rule was recorded."}</p>
+          <NoticePreview entry={a}/>
         </Step>
         <Step n={5} title="Payroll outcome" onOpen={onOpen} warn={outcome.key !== "posted" && outcome.key !== "simulated"}>
           <div><Badge tone={outcome.tone}>{outcome.label}</Badge>{receipt && <span className="small mono"> · {receipt}</span>}</div>

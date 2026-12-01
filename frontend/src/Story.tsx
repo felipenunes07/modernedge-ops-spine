@@ -1,8 +1,8 @@
 import { useState } from "react";
-import { Absence, FinancialProof, Ref } from "./api";
+import { Absence, MetricProof, Ref } from "./api";
 import { Icon, OpenRefs, PAID, shortDate } from "./ui";
 
-export type HeroStat = { label: string; value: string; sub: string; tone?: "crit" | "warn" | "good"; refs: Ref[]; proof?: FinancialProof; title: string };
+export type HeroStat = { label: string; value: string; sub: string; tone?: "crit" | "warn" | "good"; refs: Ref[]; proof?: MetricProof; title: string };
 
 export function PortfolioHeader({ month, buildings, clients, stats, onOpen }: { month: string; buildings: number; clients: number; stats: HeroStat[]; onOpen: OpenRefs }) {
   return <>

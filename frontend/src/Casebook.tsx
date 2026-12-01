@@ -135,7 +135,7 @@ function JourneySummary({ absences, coverage, month, onOpen }: {
       <a href="#/absences"><span>Reported absences</span><strong>{absences.length}</strong><small>{describe(channels) || "No reports this period"}</small></a>
       <a href="#/overview/workforce"><span>Article 14 coding</span><strong>{codes.size} {codes.size === 1 ? "code" : "codes"}</strong><small>{coded.length} coded decisions</small></a>
       <a href="#/absences"><span>Payroll confirmation</span><strong>{posted} posted</strong><small>{describe(statuses) || "No other outcomes"}</small></a>
-      <button type="button" disabled={!postings?.length} onClick={() => onOpen("Portfolio dispatch postings", (postings ?? []).map(c => ({source:"dispatch_posting", ref:c.posting_id})))}>
+      <button type="button" disabled={!postings} onClick={() => onOpen("Portfolio dispatch postings", (postings ?? []).map(c => ({source:"dispatch_posting", ref:c.posting_id})), {kind:"operations",metric:"fill_rate"})}>
         <span>Dispatch coverage</span><strong>{filled && postings ? filled.length + " / " + postings.length : unavailable}</strong><small>Filled / non-cancelled postings</small></button>
       <a href="#/billing"><span>Coverage invoiced</span><strong>{matched && billable ? matched.length + " / " + billable.length : unavailable}</strong>
         <small>{unpaid ? money(unpaid.reduce((sum,c) => sum + Number(c.billable), 0)) + " awaiting invoice" : "Matched / billable shifts"}</small></a>

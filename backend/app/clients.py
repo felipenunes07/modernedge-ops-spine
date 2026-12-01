@@ -11,6 +11,7 @@ from typing import Any
 import httpx
 
 from .config import Settings
+from . import run_events as observe
 
 log = logging.getLogger(__name__)
 
@@ -27,6 +28,9 @@ class ApiError(RuntimeError):
 def _send(client: httpx.Client, method: str, url: str, attempts: int = 8, **kw) -> httpx.Response:
     delay = 0.5
     for attempt in range(1, attempts + 1):
+        observe.count("api_calls")
+        if attempt > 1:
+            observe.count("api_retries")
         try:
             r = client.request(method, url, **kw)
         except httpx.TransportError as e:
@@ -88,6 +92,7 @@ class PayrollClient:
 
     def post_absence(self, body: dict) -> httpx.Response:
         """Single attempt on purpose: the writer decides about retries after checking for duplicates."""
+        observe.count("api_calls")
         return self.http.post("/v1/absences", json=body)
 
 
@@ -116,7 +121,9 @@ class DispatchClient:
         return {"Authorization": f"Bearer {self._token}"}
 
     def _get(self, path: str, **params) -> Any:
-        for _ in range(3):
+        for attempt in range(3):
+            if attempt:
+                observe.count("api_retries")
             r = _send(self.http, "GET", path, params=params, headers=self._auth())
             if r.status_code == 401:
                 self._token = None  # token expired mid-run
@@ -176,7 +183,9 @@ class FinanceClient:
 
     def report(self, report_code: str, entity_code: str, period: str, max_submits: int = 5) -> str:
         """Submit, poll, download. A FAILED job is resubmitted, as the API docs ask."""
-        for _ in range(max_submits):
+        for attempt in range(max_submits):
+            if attempt:
+                observe.count("api_retries")
             job = self._json("POST", "/api/v1/reports",
                              json={"report_code": report_code, "entity_code": entity_code, "period": period})
             job_id = job["job_id"]

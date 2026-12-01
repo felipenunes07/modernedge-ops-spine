@@ -1,5 +1,6 @@
 import { useState, type ReactNode } from "react";
-import { Absence, ArBucket, api, FinancialProof, kpiProof, KpiRow, Ref, RunInfo } from "./api";
+import { Absence, ArBucket, api, MetricProof, kpiProof, KpiRow, Ref, RunInfo } from "./api";
+import { MonthlyFindings } from "./MonthlyFindings";
 import { payrollOutcome } from "./Absences";
 import { Comparison } from "./Comparison";
 import { KpiTable } from "./KpiTable";
@@ -10,7 +11,7 @@ import { Loadable, useLoad } from "./useLoad";
 
 type Nav = { building: (name: string) => void; absences: (filter: { building?: string; date?: string; code?: string }) => void; journey: (id: number) => void };
 type PortfolioNav = Nav & { billing: (building?: string) => void; review: () => void; quality: () => void };
-type Alert = { tone: "crit" | "warn" | "info"; title: string; sub: string; refs: Ref[]; proof?: FinancialProof; destination?: { page: "buildings" | "billing"; building: string } | { page: "review" | "quality" } };
+type Alert = { tone: "crit" | "warn" | "info"; title: string; sub: string; refs: Ref[]; proof?: MetricProof; destination?: { page: "buildings" | "billing"; building: string } | { page: "review" | "quality" } };
 
 const n = (v: string | number) => Number(v);
 const BUCKET_LABEL: Record<string, string> = { current: "Not yet due", "1_30": "1 to 30 days", "31_60": "31 to 60 days", "61_90": "61 to 90 days", over_90: "Over 90 days" };
@@ -21,7 +22,7 @@ function buildAlerts(rows: KpiRow[], ar: ArBucket[], run: RunInfo | null, record
     const f = r.figures;
     if (f.unbilled_coverage_count > 0) out.push({ tone: "crit", title: `${money(f.unbilled_coverage_dollars)} in unbilled coverage`, sub: `${r.building}: ${f.unbilled_coverage_count} covered shift${f.unbilled_coverage_count > 1 ? "s" : ""} without a matched invoice`, destination: { page: "billing", building: r.building }, refs: r.refs.unbilled_coverage_count ?? [], proof: kpiProof(r, "unbilled_coverage_dollars") });
     if (f.headcount_variance < 0) out.push({ tone: "crit", title: `${r.building} is short ${-f.headcount_variance} post${f.headcount_variance < -1 ? "s" : ""}`, sub: `${f.active_headcount} permanent staff against ${f.contracted_headcount} contracted posts`, destination: { page: "buildings", building: r.building }, refs: r.refs.headcount_variance ?? [] });
-    if (r.refs.fill_rate?.length && n(f.fill_rate) < 0.8) out.push({ tone: "warn", title: `${r.building} left ${pct(1 - n(f.fill_rate), 0)} of open shifts unfilled`, sub: `Fill rate ${pct(f.fill_rate)} on dispatch postings`, destination: { page: "buildings", building: r.building }, refs: r.refs.fill_rate ?? [] });
+    if (r.refs.fill_rate?.length && n(f.fill_rate) < 0.8) out.push({ tone: "warn", title: `${r.building} left ${pct(1 - n(f.fill_rate), 0)} of open shifts unfilled`, sub: `Fill rate ${pct(f.fill_rate)} on dispatch postings`, destination: { page: "buildings", building: r.building }, refs: r.refs.fill_rate ?? [], proof: { kind: "operations", metric: "fill_rate", building: r.building, initial: "unfilled" } });
     if (f.gross_margin_pct !== "" && n(f.revenue) !== 0 && n(f.gross_margin_pct) < 0.05) out.push({ tone: "warn", title: `${r.building} earns a ${pct(f.gross_margin_pct)} gross margin`, sub: `${money0(f.revenue)} revenue against ${money0(f.labor_cost)} labor`, destination: { page: "buildings", building: r.building }, refs: r.refs.gross_margin ?? [], proof: kpiProof(r, "gross_margin") });
   }
   for (const t of run?.ties ?? []) if (!t.ok) out.push({ tone: t.exact ? "crit" : "warn", title: `${t.scope} · ${t.check} differs by ${money(Math.abs(n(t.diff)))}`, sub: t.wage_variance?.summary ?? `${t.left_label} ${money0(t.left)} vs ${t.right_label} ${money0(t.right)}`, destination: { page: "quality" }, refs: [...(t.wage_variance?.transfers.flatMap(move => move.refs) ?? []), ...(t.refs ?? [])] });
@@ -50,7 +51,7 @@ function MoneyFlow({ rows, onOpen, go }: { rows: KpiRow[]; onOpen: OpenRefs; go:
         <div className="exec-finance-measures">{measures.map(([key,label]) => {
           const raw = f[key], value = n(raw);
           return <button key={key} aria-label={`${row.building}, ${label}, ${money(raw)}. View sources`}
-            onClick={() => onOpen(`${row.building} · ${label} · ${money(raw)}`, row.refs[key] ?? [])}>
+            onClick={() => onOpen(`${row.building} · ${label} · ${money(raw)}`, row.refs[key] ?? [], kpiProof(row, key))}>
             <span className="exec-finance-track" aria-hidden="true">{raw !== "" && <i className={key === "revenue" ? "seg-margin" : "seg-labor"}
               style={{left: `${(Math.min(0,value) - low) / span * 100}%`, width: `${Math.abs(value) / span * 100}%`}}/>}</span>
             <span>{raw === "" ? "Pending" : money0(raw)}</span>
@@ -101,7 +102,7 @@ function StaffingTable({ rows, go, onOpen }: { rows: KpiRow[]; go: Nav; onOpen: 
       <thead><tr><th>Building</th><th className="r">Active / contract</th><th className="r">Staffing gap</th><th className="r">Dispatch fill</th><th className="r">Overtime</th></tr></thead>
       <tbody>{ordered.map(r => {
         const f = r.figures;
-        const cell = (label: string, key: keyof KpiRow["refs"], value: string) => <button className="figure" onClick={() => onOpen(`${r.building} · ${label}`, r.refs[key] ?? [])}>{value}</button>;
+        const cell = (label: string, key: keyof KpiRow["refs"], value: string) => <button className="figure" onClick={() => onOpen(`${r.building} · ${label}`, r.refs[key] ?? [], kpiProof(r, key))}>{value}</button>;
         const delta = f.headcount_variance;
         return <tr key={r.building}>
           <td><button className="building-name" onClick={() => go.building(r.building)}><strong>{r.building}</strong></button></td>
@@ -181,7 +182,7 @@ function Receivables({ ar, onOpen }: { ar: ArBucket[]; onOpen: OpenRefs }) {
           {ar.map((b, i) => (
             <tr key={b.bucket}>
               <td><span className="legend"><span><i style={{ background: tones[i] }} />{BUCKET_LABEL[b.bucket] ?? b.bucket}</span></span></td>
-              <td className="r"><button className="figure" onClick={() => onOpen(`Receivables ${BUCKET_LABEL[b.bucket]}: ${money(b.open_amount)}`, b.refs ?? [])}>{money(b.open_amount)}</button></td>
+              <td className="r"><button className="figure" onClick={() => onOpen(`Receivables ${BUCKET_LABEL[b.bucket]}: ${money(b.open_amount)}`, b.refs ?? [], {kind:"figure",metric:"ar_aging",value:b.open_amount,scope:BUCKET_LABEL[b.bucket]})}>{money(b.open_amount)}</button></td>
               <td className="r muted small">{total ? pct(b.open_amount / total, 0) : ""}</td>
             </tr>
           ))}
@@ -221,15 +222,18 @@ export function Overview({ run, onOpen, go, slug }: { run: RunInfo | null; onOpe
         const marginText = sharedLabor && !laborTie ? "Pending allocation" : revenue ? pct(margin / revenue) : "No revenue";
         const callouts = sum("callout_shifts"), scheduled = sum("scheduled_shifts");
         const unbilled = sum("unbilled_coverage_dollars"), unbilledN = sum("unbilled_coverage_count");
+        const dispatchCountsKnown = rows.every(row => Number.isInteger(row.figures.postings) && Number.isInteger(row.figures.filled_postings));
+        const eligiblePostings = rows.reduce((total,row) => total + row.figures.postings,0);
+        const filledPostings = rows.reduce((total,row) => total + row.figures.filled_postings,0);
         const alerts = buildAlerts(rows, d.ar_aging, run, absences.data);
         const understaffed = rows.filter(row => row.figures.headcount_variance < 0);
         const shortages = understaffed.reduce((total, row) => total - row.figures.headcount_variance, 0);
         const pastDue = d.ar_aging.filter(bucket => bucket.bucket !== "current");
         const overdue = pastDue.reduce((total, bucket) => total + bucket.open_amount, 0);
         const stats: HeroStat[] = [
-          { label: "Revenue", value: money0(revenue), sub: "Invoiced for the service month", title: `Revenue ${money(revenue)}`, refs: refs("revenue") },
-          { label: "Gross margin", value: marginText, sub: sharedLabor && !laborTie ? "Shared ledger department" : `${money0(margin)} after ${money0(labor)} labor`, title: "Portfolio gross margin", proof: { kind: "margin", revenue, labor: sharedLabor && !laborTie ? "" : labor, pooled: sharedLabor }, refs: sharedLabor && laborTie ? [...refs("revenue"), ...laborTie.refs] : refs("gross_margin") },
-          { label: "Call-out rate", value: scheduled ? pct(callouts / scheduled) : "No shifts", sub: `${callouts} of ${scheduled} scheduled shifts`, title: "Call-outs / scheduled shifts", refs: [...refs("callout_shifts"), ...refs("scheduled_shifts")] },
+          { label: "Revenue", value: money0(revenue), sub: "Invoiced for the service month", title: `Revenue ${money(revenue)}`, proof: {kind: "figure", metric: "revenue", value: revenue, tie: run?.ties.find(t => t.check === "revenue" && t.scope === "all buildings")}, refs: refs("revenue") },
+          { label: "Gross margin", value: marginText, sub: sharedLabor && !laborTie ? "Shared ledger department" : `${money0(margin)} after ${money0(labor)} labor`, title: "Portfolio gross margin", proof: { kind: "margin", metric: "gross_margin_pct", revenue, labor: sharedLabor && !laborTie ? "" : labor, pooled: sharedLabor }, refs: sharedLabor && laborTie ? [...refs("revenue"), ...laborTie.refs] : refs("gross_margin") },
+          { label: "Call-out rate", value: scheduled ? pct(callouts / scheduled) : "No shifts", sub: `${callouts} of ${scheduled} scheduled shifts`, title: "Call-outs / scheduled shifts", proof: {kind:"operations",metric:"callout_rate"}, refs: [...refs("callout_shifts"), ...refs("scheduled_shifts")] },
           { label: "Unbilled coverage", value: money0(unbilled), sub: `${unbilledN} covered shift${unbilledN === 1 ? "" : "s"} awaiting billing`, tone: unbilledN ? "warn" : undefined, title: `Unbilled coverage · ${money(unbilled)}`, refs: refs("unbilled_coverage_count"), proof: { kind: "coverage", amount: unbilled } },
         ];
         return (
@@ -239,14 +243,18 @@ export function Overview({ run, onOpen, go, slug }: { run: RunInfo | null; onOpe
             {section === "Performance" && <>
               <div className="exec-decision-grid">
                 <KpiTable compact rows={rows} onOpen={onOpen} onBuilding={go.building}/>
-                <Attention alerts={alerts} onOpen={onOpen} go={go} />
+                <div className="exec-findings"><MonthlyFindings onOpen={onOpen}/><details className="exec-alerts-disclosure"><summary>All portfolio alerts ({alerts.length})</summary><Attention alerts={alerts} onOpen={onOpen} go={go}/></details></div>
               </div>
-              <section className="exec-position" aria-label="Portfolio operating position">
+              <section className="exec-position exec-four-measures" aria-label="Portfolio operating position">
+                <button onClick={() => onOpen("Portfolio dispatch fill rate", refs("fill_rate"), {kind:"operations",metric:"fill_rate"})}>
+                  <span>Dispatch fill rate</span><strong>{!dispatchCountsKnown ? "View rate" : eligiblePostings ? pct(filledPostings / eligiblePostings) : "No postings"}</strong>
+                  <small>{dispatchCountsKnown ? filledPostings + " of " + eligiblePostings + " eligible postings" : "Inspect dispatch postings"}</small><Icon name="link" size={13}/>
+                </button>
                 <button onClick={() => { location.hash = "/overview/workforce"; }}>
                   <span>Staffing shortfall</span><strong>{shortages} {shortages === 1 ? "post" : "posts"}</strong>
                   <small>{understaffed.length} of {rows.length} buildings below contract</small><Icon name="arrow" size={14}/>
                 </button>
-                <button onClick={() => onOpen("Portfolio overtime wages", refs("overtime_dollars"))}>
+                <button onClick={() => onOpen("Portfolio overtime wages", refs("overtime_dollars"), {kind:"figure", metric:"overtime_dollars", value:sum("overtime_dollars")})}>
                   <span>Overtime wages</span><strong>{money0(sum("overtime_dollars"))}</strong>
                   <small>{sum("overtime_hours")} coverage hours</small><Icon name="link" size={13}/>
                 </button>

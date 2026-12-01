@@ -20,6 +20,7 @@ from datetime import datetime, timezone
 from pathlib import Path
 
 import httpx
+from . import run_events as observe
 
 from .clients import ApiError, PayrollClient
 from .callouts import AbsenceEvent
@@ -68,6 +69,7 @@ class Audit:
 
     def write(self, action: str, **data) -> None:
         rec = {"at": datetime.now(timezone.utc).isoformat(), "action": action, **data}
+        observe.audit(rec)
         self.f.write(json.dumps(rec, default=str) + "\n")
         self.f.flush()
         if self.store:
@@ -91,8 +93,11 @@ class PayrollWriter:
         if self.dry_run:
             return True
         r = None
-        for _ in range(6):
+        for attempt in range(6):
             try:
+                observe.count("api_calls")
+                if attempt:
+                    observe.count("api_retries")
                 r = self.c.http.delete(f"/v1/absences/{s['submission_id']}")
                 if r.status_code < 400 or r.status_code == 404:
                     break

@@ -6,9 +6,10 @@ message means, who the worker is, how much notice they gave, and the payroll cod
 
 from collections import defaultdict
 from dataclasses import dataclass, field
-from datetime import date, datetime, time, timedelta
+from datetime import date, datetime, time, timedelta, timezone
+from zoneinfo import ZoneInfo
 
-from .absence_rules import AbsenceRequest, CodedAbsence, Entitlement, code_absences
+from .absence_rules import AbsenceRequest, CodedAbsence, Entitlement, NOTICE_REQUIRED, code_absences
 from .exceptions import ExceptionLog
 from .extraction import CalloutExtraction, DayReference
 from .names import match_building, name_score
@@ -50,6 +51,7 @@ class AbsenceEvent:
     corroborating_posting: str | None = None
     coded: CodedAbsence | None = None
     rejected: bool = False  # a reviewer said this is not an absence to record
+    notice_scenarios: dict | None = None
 
     @property
     def held(self) -> bool:
@@ -445,3 +447,18 @@ def code_events(events: list[AbsenceEvent], period: tuple[date, date], accepted_
             if ev.held and ev.coded is None:
                 # code it anyway so the reviewer sees the proposed code, without consuming balance
                 ev.coded = code_absences(ent, [req(ev, ev.received_at or ev.message.posted_at)])[0]
+            if ev.kind not in ("SICK", "CLINIC", "BEREAVEMENT") or not e.hr.hire_date:
+                continue
+            if ev.kind == "SICK" and e.hr.sick_days_remaining is None:
+                continue
+            earlier = [p for p in emp_events if p.date < ev.date and not p.held and not p.rejected and p.received_at]
+            previous = [req(p, p.received_at) for p in earlier]
+            zone = ZoneInfo((zones or {}).get(ev.building) or "America/New_York")
+            start = datetime.combine(ev.date, SHIFT_START[ev.shift], zone).astimezone(timezone.utc)
+            cutoff = start - NOTICE_REQUIRED
+            ev.notice_scenarios = {}
+            for label, instant in (("on_time", cutoff), ("late", cutoff + timedelta(minutes=1))):
+                local = instant.astimezone(zone).replace(tzinfo=None)
+                result = code_absences(ent, previous + [req(ev, local)])[-1]
+                ev.notice_scenarios[label] = {"received_at": local.isoformat(), "code": result.code,
+                                              "rule": result.rule, "reason": result.review_reason}

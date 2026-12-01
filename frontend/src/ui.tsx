@@ -1,7 +1,7 @@
 import { ReactNode, useEffect, useId, useRef, useState } from "react";
-import { FinancialProof, Ref } from "./api";
+import { MetricProof, Ref } from "./api";
 
-export type OpenRefs = (title: string, refs: Ref[], proof?: FinancialProof) => void;
+export type OpenRefs = (title: string, refs: Ref[], proof?: MetricProof) => void;
 
 const PATHS: Record<string, string> = {
   search: "M16 16l5 5M18 10a8 8 0 1 1-16 0 8 8 0 1 1 16 0z",

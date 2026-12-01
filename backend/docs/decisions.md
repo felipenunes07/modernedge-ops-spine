@@ -102,6 +102,10 @@ These hold for any dataset with this structure. Each names the conflict or ambig
 
 ## Investigating the operating figures
 
+- **Rate denominators.** The portfolio divides summed numerators by summed denominators across the selected buildings. Rates are never averaged. A zero denominator is identified in the evidence view. Dispatch source records distinguish cancelled postings from eligible open shifts.
+- **Follow-up and source truth.** Completing a billing or master-data follow-up records the operator's action for this period. The underlying amount stays outstanding until the upstream system supplies the corresponding record. Payroll holds can only be resolved in the review workflow.
+- **Rule previews.** The notice comparison replays the same Article 14 function at four hours and one minute below, holding the employee's earlier settled absences and eligibility fixed. Its result is explanatory. It never changes an actual absence, a balance or a payroll receipt.
+
 - The executive scorecard opens the selected building from its name and the supporting source records from its figures. The ledger shows invoice revenue and labor expense on a common scale. For departments shared by several sites, the portfolio uses the ledger total and leaves unallocated site margins pending.
 - Coverage billing keeps the contract calculation, matched invoice amount and unmatched postings distinct. The default register opens on unbilled shifts when present. A missing invoice amount is displayed as unavailable.
 - Payroll status comes from the recorded decision and submission response. A simulated write, a request awaiting a receipt and a posted absence have distinct labels. A human override needs an explanation. The current review case is checked again before a decision is sent.

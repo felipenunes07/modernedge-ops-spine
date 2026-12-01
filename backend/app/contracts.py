@@ -13,6 +13,7 @@ from pathlib import Path
 from pypdf import PdfReader
 
 from .exceptions import ExceptionLog
+from . import run_events as observe
 from .llm import ModelServiceUnavailable
 from .names import match_building
 
@@ -367,25 +368,36 @@ def load_contracts(contract_dir: Path, period_end: date, log: ExceptionLog, read
     terms: list[BuildingTerms] = []
     amendments, wage = [], None
     for path in sorted(contract_dir.glob("*.pdf")):
+        observe.input_record(path, "PDF · contract document")
         try:
             text = pdf_text(path)
         except Exception as e:  # noqa: BLE001 - pypdf raises many types on a damaged file
+            observe.input_record(path, "PDF · contract document", 0, 1, ["PDF unreadable: " + type(e).__name__])
             log.add(path.name, path.name, f"PDF could not be opened: {type(e).__name__}: {e}", "document skipped", 0.0)
             continue
         head = _flat(text[:600]).upper()
         title = head[:200]
         if "WAGE SCHEDULE" in head:
             wage = parse_wage_schedule(path, text, period_end.year)
+            observe.input_record(path, "PDF · wage schedule", 1, 0, wage.warnings, unit="documents")
             for w in wage.warnings:
                 log.add(path.name, path.name, w, "nearest year's rates used", 0.5)
         elif re.search(r"\bAMENDMENT\b", title):
             amendments.append((path, text))
+            observe.input_record(path, "PDF · amendment")
         elif "MASTER SERVICES AGREEMENT" in head or "SCHEDULE B" in _flat(text).upper():
-            terms += parse_agreement(path, text, log, reader)
+            start = len(log.rows)
+            parsed = parse_agreement(path, text, log, reader)
+            terms += parsed
+            observe.input_record(path, "PDF · agreement", int(bool(parsed)), int(not parsed),
+                                 [r.issue for r in log.rows[start:]], unit="documents", buildings=len(parsed))
         else:
+            observe.input_record(path, "PDF · unrecognised", 0, 1, ["Unrecognised contract document"], unit="documents")
             log.add(path.name, path.name, "unrecognised contract document", "ignored", 0.0)
     for path, text in sorted(amendments, key=lambda a: (amendment_order(a[1]), a[0].name)):
+        first_issue = len(log.rows)
         parse_amendment(path, text, terms, log, reader)
+        observe.input_record(path, "PDF · amendment", 1, 0, [r.issue for r in log.rows[first_issue:]], unit="documents read")
     if wage is None:
         log.add("contracts", "wage schedule", "no wage schedule found in contracts",
                 "no wage rates: coverage amounts and rate checks are reported, not computed", 0.0)

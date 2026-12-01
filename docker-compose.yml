@@ -18,8 +18,10 @@ x-backend: &backend
     ANTHROPIC_API_KEY: ${ANTHROPIC_API_KEY:-}
     PAYROLL_MODE: ${PAYROLL_MODE:-live}
     PERIOD: ${PERIOD:-}
+    WORKSPACE_NAME: ${WORKSPACE_NAME:-}
   volumes:
     - ${DATA_DIR:-./data}:/data:ro
+    - ${KPI_DOCS_DIR:-./package/ModernEdge_AI_Solutions_Engineer_Assessment/docs}:/client-docs:ro
     - ./output:/output
     - cache:/cache
 

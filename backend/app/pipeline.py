@@ -14,6 +14,7 @@ from datetime import date
 from pathlib import Path
 
 from . import callouts as co
+from . import run_events as observe
 from .absence_rules import CodedAbsence
 from .clients import ApiError, DispatchClient, FinanceClient, PayrollClient
 from .attendance import localize_punches, unrostered_punches
@@ -68,27 +69,46 @@ def next_period(period: str) -> str:
 
 def collect(s: Settings, payroll: PayrollClient) -> ApiSnapshot:
     dispatch, finance = DispatchClient(s), FinanceClient(s)
-    entities = finance.entities()
+    def read_list(name, read):
+        observe.input_record(name, "API · JSON")
+        try:
+            records = read()
+        except Exception as exc:
+            observe.input_record(name, "API · JSON", issues=["Read failed: " + type(exc).__name__])
+            raise
+        observe.input_record(name, "API · JSON", len(records), 0)
+        return records
+
+    def report(code, ent, period):
+        name = f"{code}/{ent}/{period}"
+        observe.input_record(name, "Finance report")
+        try:
+            return finance.report(code, ent, period)
+        except ApiError as exc:
+            observe.input_record(name, "Finance report", issues=[f"Finance report unavailable (HTTP {exc.status})"])
+            raise
+
+    entities = read_list("Finance entities", finance.entities)
     reports, errors = {}, []
     for ent in [e["entity_code"] for e in entities]:
         for code in ("INV_REG", "AR_OPEN", "GL_LABOR"):
-            reports[f"{code}/{ent}/{s.period}"] = finance.report(code, ent, s.period)
+            reports[f"{code}/{ent}/{s.period}"] = report(code, ent, s.period)
         # coverage worked this period can be invoiced in the next one; it is then not unbilled
         try:
-            reports[f"INV_REG/{ent}/{next_period(s.period)}"] = finance.report("INV_REG", ent, next_period(s.period))
+            reports[f"INV_REG/{ent}/{next_period(s.period)}"] = report("INV_REG", ent, next_period(s.period))
         except ApiError as e:
             if "no data for period" not in str(e).lower():
                 errors.append(f"INV_REG/{ent}/{next_period(s.period)}: {e}")
     return ApiSnapshot(
         period=s.period,
-        payroll_employees=payroll.employees(),
-        payroll_codes=payroll.codes(),
-        dispatch_sites=dispatch.sites(),
-        dispatch_workers=dispatch.workers(),
-        postings=dispatch.postings(),
+        payroll_employees=read_list("Payroll employees", payroll.employees),
+        payroll_codes=read_list("Payroll codes", payroll.codes),
+        dispatch_sites=read_list("Dispatch sites", dispatch.sites),
+        dispatch_workers=read_list("Dispatch workers", dispatch.workers),
+        postings=read_list("Dispatch postings", dispatch.postings),
         entities=entities,
-        customers=finance.customers(),
-        finance_sites=finance.sites(),
+        customers=read_list("Finance customers", finance.customers),
+        finance_sites=read_list("Finance sites", finance.sites),
         reports=reports,
         errors=errors,
     )
@@ -135,12 +155,23 @@ def derive_period(punches, log_rows=()) -> str:
 
 
 def run(s: Settings, store=None) -> RunResult:
+    if store is not None and s.database_url:
+        from .run_operations import Attempt
+        return Attempt(s, "cli").execute(_run, store)
+    return _run(s, store)
+
+
+def _run(s: Settings, store=None) -> RunResult:
+    observe.stage("Determine service period")
     s.output_dir.mkdir(parents=True, exist_ok=True)
     if not s.period:
         object.__setattr__(s, "period", derive_period(read_punches(s.data_dir, [])[0],
                                                       read_callout_log_with_issues(s.data_dir)[0]))
     payroll = PayrollClient(s)
+    observe.stage("Collect upstream APIs")
     snap = collect(s, payroll)
+    if attempt := observe.active.get():
+        attempt.original_snapshot = asdict(snap)
     snap.save(s.raw_dir)
     llm = Llm(s)
     res = process(s, snap, LlmReader(llm), payroll, store)
@@ -153,17 +184,25 @@ def _report(snap, kind: str, ent: str, period: str, xlog) -> str | None:
     key = f"{kind}/{ent}/{period}"
     text = snap.reports.get(key)
     if not text or not text.strip():
+        observe.input_record(key, "Finance report", 0, None, ["Report not returned"])
         xlog.add(f"{ent}/{kind}", key, f"{kind} report for {ent} {period} not returned by the finance API",
                  "figures from this report left out", 0.0)
         return None
     return text
 
 
-def _read_report(parse, ent: str, text: str, bad: list[str], xlog, kind: str) -> list:
+def _read_report(parse, ent: str, text: str, bad: list[str], xlog, kind: str, period: str) -> list:
     """A report whose header cannot be found is reported and left out."""
+    name = f"{kind}/{ent}/{period}"
+    fmt = "Finance · CSV invoice register" if kind == "INV_REG" else "Finance · pipe-delimited receivables"
+    prior = len(bad)
+    observe.input_record(name, fmt)
     try:
-        return parse(ent, text, bad)
+        rows = parse(ent, text, bad)
+        observe.input_record(name, fmt, len(rows), len(bad)-prior, bad[prior:])
+        return rows
     except StopIteration:
+        observe.input_record(name, fmt, 0, None, ["Report header not recognised"])
         xlog.add(f"{ent}/{kind}", kind, f"{kind} report for {ent} has no recognisable header row",
                  "report left out; check its layout", 0.0)
         return []
@@ -175,6 +214,7 @@ def process(s: Settings, snap: ApiSnapshot, reader, payroll, store=None) -> RunR
     out.mkdir(parents=True, exist_ok=True)
 
     # ---------------------------------------------------------------- local files
+    observe.stage("Read local source files")
     roster_issues: list[str] = []
     roster = read_roster(s.data_dir, roster_issues)
     for issue in roster_issues:
@@ -209,33 +249,46 @@ def process(s: Settings, snap: ApiSnapshot, reader, payroll, store=None) -> RunR
 
     pafs = []
     for path in sorted((s.data_dir / "hr" / "personnel_action_forms").glob("*.pdf")):
+        observe.input_record(path, "PDF · personnel action form")
         try:
             pafs.append((path.name, reader.paf(path)))
+            observe.input_record(path, "PDF · personnel action form", 1, 0)
         except ModelServiceUnavailable:
             raise
         except LlmUnavailable as e:
+            observe.input_record(path, "PDF · personnel action form", 0, 1, [str(e)])
             xlog.add(f"personnel_action_forms/{path.name}", path.name, f"scanned form could not be read: {e}",
                      "form not applied; roster used as is", 0.0)
 
     # ---------------------------------------------------------------- API data
+    observe.stage("Parse API records and finance reports")
+    for name, records in (("Payroll employees", snap.payroll_employees), ("Payroll codes", snap.payroll_codes),
+                          ("Dispatch sites", snap.dispatch_sites), ("Dispatch workers", snap.dispatch_workers),
+                          ("Finance entities", snap.entities), ("Finance customers", snap.customers),
+                          ("Finance sites", snap.finance_sites)):
+        observe.input_record(name, "API · JSON", len(records), 0)
     for err in snap.errors:
         xlog.add("finance/reports", err.split(":")[0], f"report not available: {err}", "continued without it", 0.5)
     payroll_codes = {str(c["code"]).strip().upper() for c in snap.payroll_codes}
+    original_count = len(snap.postings)
+    prior_count = len(xlog.rows)
     snap.postings = normalize_postings(snap.postings, xlog)
+    observe.input_record("Dispatch postings", "API · JSON", len(snap.postings), original_count - len(snap.postings),
+                         [row.issue for row in xlog.rows[prior_count:]])
     invoice_lines, later_lines, ar_docs, gl_lines = [], [], [], []
     for ent in [e["entity_code"] for e in snap.entities]:
         bad: list[str] = []
         if inv_text := _report(snap, "INV_REG", ent, s.period, xlog):
-            lines = _read_report(parse_invoice_register, ent, inv_text, bad, xlog, "INV_REG")
+            lines = _read_report(parse_invoice_register, ent, inv_text, bad, xlog, "INV_REG", s.period)
             total = register_total(inv_text)
             if total is not None and sum(l.amount for l in lines) != total:
                 xlog.add(f"{ent}/INV_REG", ent, f"parsed lines {sum(l.amount for l in lines)} != report total {total}",
                          "lines used as parsed", 0.3)
             invoice_lines += lines
         if nxt := snap.reports.get(f"INV_REG/{ent}/{next_period(s.period)}"):
-            later_lines += _read_report(parse_invoice_register, ent, nxt, bad, xlog, "INV_REG")
+            later_lines += _read_report(parse_invoice_register, ent, nxt, bad, xlog, "INV_REG", next_period(s.period))
         if ar_text := _report(snap, "AR_OPEN", ent, s.period, xlog):
-            docs = _read_report(lambda _e, t, b: parse_ar_open(t, b), ent, ar_text, bad, xlog, "AR_OPEN")
+            docs = _read_report(lambda _e, t, b: parse_ar_open(t, b), ent, ar_text, bad, xlog, "AR_OPEN", s.period)
             if (n := ar_record_count(ar_text)) is not None and n != len(docs):
                 xlog.add(f"{ent}/AR_OPEN", ent, f"parsed {len(docs)} records, report says {n}", "records used as parsed", 0.3)
             ar_docs += docs
@@ -244,6 +297,8 @@ def process(s: Settings, snap: ApiSnapshot, reader, payroll, store=None) -> RunR
                      "row left out; check the report", 0.0)
         if gl_text := _report(snap, "GL_LABOR", ent, s.period, xlog):
             gl = parse_gl_labor(ent, gl_text)
+            observe.input_record(f"GL_LABOR/{ent}/{s.period}", "Finance · fixed-width general ledger",
+                                 len(gl.lines), len(gl.unparsed), gl.unparsed)
             for row in gl.unparsed:
                 xlog.add(f"{ent}/GL_LABOR", row[:60], "GL line looks like data but could not be read",
                          "not counted in labor cost; check the report layout", 0.0)
@@ -259,6 +314,7 @@ def process(s: Settings, snap: ApiSnapshot, reader, payroll, store=None) -> RunR
     later_lines = [l for l in later_lines if l.ref not in seen_lines]
 
     # ---------------------------------------------------------------- resolve
+    observe.stage("Resolve employees and buildings")
     buildings = resolve_buildings(terms, roster, budget, punches, pafs, snap.finance_sites, snap.dispatch_sites,
                                   ta_codes, xlog)
     localize_punches(punches, buildings)
@@ -272,6 +328,7 @@ def process(s: Settings, snap: ApiSnapshot, reader, payroll, store=None) -> RunR
     departments = resolve_departments(buildings, gl_lines, roster)
 
     # ---------------------------------------------------------------- call-outs
+    observe.stage("Extract and code call-outs")
     postings_idx = co.PostingIndex(snap.postings, site_building, emps, workers)
     messages = co.build_messages(log_rows, chat)
     events = []
@@ -303,6 +360,7 @@ def process(s: Settings, snap: ApiSnapshot, reader, payroll, store=None) -> RunR
     apply_reviews(events, store.review_decisions() if store else {}, payroll_codes)
 
     # ---------------------------------------------------------------- payroll
+    observe.stage("Reconcile payroll submissions")
     audit = Audit(out / "payroll_audit.jsonl", store)
     writer = PayrollWriter(payroll, audit, dry_run=s.payroll_mode == "dry-run")
     subs: list[Submission] = []
@@ -335,6 +393,7 @@ def process(s: Settings, snap: ApiSnapshot, reader, payroll, store=None) -> RunR
                      "rejected by payroll; needs a person", 0.0)
 
     # ---------------------------------------------------------------- coverage and finance
+    observe.stage("Calculate coverage, KPIs and controls")
     cov = build_coverage(snap.postings, site_building, buildings, workers, emps, wages, (start, end), xlog)
     attach_punches(cov, punches, badges, buildings)
     match_invoices(cov, invoice_lines + later_lines, buildings, s.period, xlog)
@@ -355,6 +414,7 @@ def process(s: Settings, snap: ApiSnapshot, reader, payroll, store=None) -> RunR
     res.unrostered = unrostered
     res.clients, res.departments, res.pafs, res.budget, res.ta_site_codes = clients, departments, pafs, budget, ta_codes
     res.ties = tie_outs(res)
+    observe.stage("Publish outputs and snapshot")
     write_outputs(res)
     if store:
         store.save(res)

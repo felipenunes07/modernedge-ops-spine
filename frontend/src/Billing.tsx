@@ -16,7 +16,8 @@ function NoteDrawer({ c, onClose, onOpen }: { c: Coverage; onClose: () => void; 
         <Card title="How the amount is built" sub="Contract inputs for the service date. The final charge rounds to cents.">
           <CoverageCalculation row={c} onOpen={onOpen}/>
         </Card>
-        {c.backup_note ? <pre className="note">{c.backup_note}</pre> : <p className="muted">No note for this shift.</p>}
+        {c.backup_note ? <section><h3>Client backup note</h3><pre className="note">{c.backup_note}</pre>
+          <a className="btn ghost" target="_blank" rel="noreferrer" href={"/api/coverage/"+encodeURIComponent(c.posting_id)+"/note"}>Print / export note <Icon name="arrow" size={13}/></a></section> : <p className="muted">No note for this shift.</p>}
         <SourcesLink title={c.posting_id} label={c.invoice_ref ? "Dispatch posting and invoice line" : "Dispatch posting"}
           refs={[{ source: "dispatch_posting", ref: c.posting_id }, ...(c.invoice_ref ? [{ source: "invoice_line", ref: c.invoice_ref }] : [])]} onOpen={onOpen} />
       </div>
@@ -70,7 +71,7 @@ export function Billing({ onOpen, initialSite = "" }: { onOpen: OpenRefs; initia
             <div className="report-spread">
               <section className="report-lead">
                 <h2>Awaiting invoice</h2>
-                <button className="lead-value" onClick={() => onOpen("Coverage awaiting invoice", unbilled.map(r => ({source:"dispatch_posting",ref:r.posting_id})), {kind:"coverage", amount:unbilledAmt})}>{money(unbilledAmt)} <Icon name="link" size={15}/></button>
+                <button className="lead-value" onClick={() => onOpen("Coverage awaiting invoice", unbilled.map(r => ({source:"dispatch_posting",ref:r.posting_id})), {kind:"coverage", amount:unbilledAmt, building:site || undefined, scope:query.trim() ? (site || "All buildings") + " · billing search " + query.trim() : undefined})}>{money(unbilledAmt)} <Icon name="link" size={15}/></button>
                 <p>{unbilled.length} of {rows.length} billable shifts have no matching invoice line.</p>
                 <div className="balance-foot">
                   <button onClick={() => onOpen("Contract value of billable shifts", rows.map(r => ({source:"dispatch_posting",ref:r.posting_id})))}><small>Contract value</small><strong>{rows.some(r => r.billable === null) ? "Incomplete" : money(total)}</strong></button>

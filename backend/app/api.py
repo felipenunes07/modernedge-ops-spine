@@ -11,6 +11,10 @@ from psycopg.rows import dict_row
 from pydantic import BaseModel
 
 from . import chat
+from .closeout import router as close_router
+from .definitions import router as definitions_router
+from .run_control import router as runs_router
+from .run_operations import Busy, acquire
 from .coverage import stored_calculation
 from .absence_rules import elapsed
 from .clients import PayrollClient
@@ -22,6 +26,9 @@ from .wage_variance import explain_wage_checks
 settings = Settings()
 store = Store(settings.database_url)
 app = FastAPI(title="ModernEdge ops spine")
+app.include_router(close_router)
+app.include_router(definitions_router)
+app.include_router(runs_router)
 # the interface is served from the same origin (nginx); only the local dev server needs CORS
 app.add_middleware(CORSMiddleware, allow_origins=["http://localhost:5173"], allow_methods=["*"], allow_headers=["*"])
 
@@ -51,8 +58,22 @@ def run_info():
 
 @app.get("/api/kpis")
 def kpis():
-    rows = q("SELECT k.building, k.figures, k.refs, b.client, b.pricing FROM kpi k JOIN building b ON b.name = k.building "
-             "ORDER BY k.building")
+    rows = q("""
+        SELECT k.building, k.figures, k.refs, b.client, b.pricing, f.ids AS filled_ids
+        FROM kpi k JOIN building b ON b.name = k.building
+        LEFT JOIN (
+            SELECT building, array_agg(posting_id) AS ids
+            FROM coverage WHERE status = 'FILLED' GROUP BY building
+        ) f ON f.building = k.building
+        ORDER BY k.building
+    """)
+    for row in rows:
+        # The stored fill-rate refs are precisely the postings counted by compute_kpis.
+        postings = row["refs"]["fill_rate"]
+        filled_ids = set(row.pop("filled_ids") or [])
+        filled = [posting for posting in postings if posting["ref"] in filled_ids]
+        row["figures"].update(postings=len(postings), filled_postings=len(filled))
+        row["refs"]["filled_postings"] = filled
     return {"buildings": rows, "ar_aging": q("SELECT bucket, open_amount, refs FROM ar_bucket ORDER BY position"),
             "clients": q("SELECT * FROM client ORDER BY name"), "departments": q("SELECT * FROM department ORDER BY code")}
 
@@ -107,7 +128,9 @@ def source_batch(body: RefList):
 
 @app.get("/api/absences")
 def absences(decision: str | None = None):
-    sql = "SELECT * FROM absence" + (" WHERE decision = %s" if decision else "") + " ORDER BY date, source, source_ref"
+    sql = ("SELECT a.*, (s.data->>'confidence')::numeric AS extraction_confidence FROM absence a "
+           "LEFT JOIN source_record s ON s.source=a.source||'_extraction' AND s.ref=a.source_ref"
+           + (" WHERE a.decision = %s" if decision else "") + " ORDER BY a.date, a.source, a.source_ref")
     return q(sql, [decision] if decision else [])
 
 
@@ -141,6 +164,15 @@ def release_claim(absence_id: int) -> None:
 
 @app.post("/api/review/{absence_id}")
 def review(absence_id: int, body: ReviewDecision):
+    try:
+        lock = acquire(settings.database_url, shared=True)
+    except Busy as exc:
+        raise HTTPException(409, str(exc)) from exc
+    with lock:
+        return _review_while_locked(absence_id, body)
+
+
+def _review_while_locked(absence_id: int, body: ReviewDecision):
     if body.action not in ("approve", "reject") or (body.action == "approve" and not body.code):
         raise HTTPException(422, "action must be reject, or approve with a code")
     a = claim_for_review(absence_id)

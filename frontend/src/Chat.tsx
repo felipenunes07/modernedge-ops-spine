@@ -1,5 +1,6 @@
 import { ReactNode, useEffect, useRef, useState } from "react";
-import { api, ArBucket, ChatAnswer, KpiRow, RunInfo } from "./api";
+import { api, ArBucket, ChatAnswer, KpiRow, Ref, RunInfo } from "./api";
+import { useCitations } from "./AnswerCitations";
 import { sourceLabel } from "./SourcePanel";
 import { useLoad } from "./useLoad";
 import { Badge, Icon, money, OpenRefs, PageHead, pct } from "./ui";
@@ -29,14 +30,15 @@ function investigations(rows: KpiRow[], aging: ArBucket[]) {
   const receivables = [...aging].reverse().find(bucket => bucket.refs.length && bucketNames[bucket.bucket]);
   if (receivables) prompts.push({ icon: "doc", topic: "Receivables", context: `${money(receivables.open_amount)} · ${bucketNames[receivables.bucket]}`,
     question: `Which documents make up the accounts receivable balance classified as ${bucketNames[receivables.bucket]}? List the customer, document and open amount.` });
+  prompts.push({icon:"info",topic:"Data limitations",context:"Outside this service period",question:"What will next year’s revenue be? Is there a forecast in these records?"});
   return prompts;
 }
 
-function inline(text: string) {
+function formatted(text: string, mark: (text: string, context: string)=>ReactNode, context: string) {
   return text.split(/(\*\*[^*\n]+\*\*|`[^`\n]+`)/g).map((part, i) => {
-    if (part.startsWith("**") && part.endsWith("**")) return <strong key={i}>{part.slice(2, -2)}</strong>;
-    if (part.startsWith("`") && part.endsWith("`")) return <code key={i}>{part.slice(1, -1)}</code>;
-    return part;
+    if (part.startsWith("**") && part.endsWith("**")) return <strong key={i}>{mark(part.slice(2, -2), context)}</strong>;
+    if (part.startsWith("`") && part.endsWith("`")) return <code key={i}>{mark(part.slice(1, -1), context)}</code>;
+    return mark(part, context);
   });
 }
 
@@ -54,7 +56,9 @@ function tableStart(lines: string[], i: number) {
 const bullet = /^\s*([-*•]|\d+[.)])\s+(.+)$/;
 const heading = /^#{1,6}\s+(.+)$/;
 
-function AnswerText({ text }: { text: string }) {
+function AnswerText({ text, citations, onOpen }: { text: string; citations: Ref[]; onOpen: OpenRefs }) {
+  const mark = useCitations(citations, onOpen);
+  const inline = (value: string, context = value) => formatted(value,mark,context);
   const lines = text.trim().split(/\r?\n/);
   const blocks: ReactNode[] = [];
   for (let i = 0; i < lines.length;) {
@@ -68,7 +72,7 @@ function AnswerText({ text }: { text: string }) {
       while (i < lines.length && lines[i].includes("|") && cells(lines[i]).length === headings.length) rows.push(cells(lines[i++]));
       blocks.push(<div className="answer-table" key={start} tabIndex={0} role="region" aria-label="Answer table"><table>
         <thead><tr>{headings.map((cell, j) => <th key={j} scope="col">{inline(cell)}</th>)}</tr></thead>
-        <tbody>{rows.map((row, j) => <tr key={j}>{row.map((cell, k) => <td key={k}>{inline(cell)}</td>)}</tr>)}</tbody>
+        <tbody>{rows.map((row, j) => <tr key={j}>{row.map((cell, k) => <td key={k}>{inline(cell,row.join(" | "))}</td>)}</tr>)}</tbody>
       </table></div>);
     } else if (bullet.test(line)) {
       const ordered = /^\d/.test(line);
@@ -90,14 +94,19 @@ function AnswerText({ text }: { text: string }) {
   return <div className="answer-prose">{blocks}</div>;
 }
 
-export function Chat({ onOpen, run }: { onOpen: OpenRefs; run: RunInfo | null }) {
+export function Chat({ onOpen, run, initialQuestion = "" }: { onOpen: OpenRefs; run: RunInfo | null; initialQuestion?: string }) {
   const [turns, setTurns] = useState<Turn[]>([]);
-  const [q, setQ] = useState("");
+  const [q, setQ] = useState(initialQuestion.slice(0,2000));
   const [replyTo, setReplyTo] = useState<number>();
   const [busy, setBusy] = useState(false);
   const busyRef = useRef(false);
   const input = useRef<HTMLInputElement>(null);
   const tail = useRef<HTMLDivElement>(null);
+  useEffect(() => {
+    if (!initialQuestion) return;
+    setReplyTo(undefined); setQ(initialQuestion.slice(0,2000));
+    input.current?.focus();
+  },[initialQuestion]);
   const portfolio = useLoad(api.kpis);
   const prompts = portfolio.data ? investigations(portfolio.data.buildings, portfolio.data.ar_aging) : [];
   useEffect(() => { if (turns.length) tail.current?.scrollIntoView({ block: "nearest" }); }, [turns]);
@@ -172,7 +181,7 @@ export function Chat({ onOpen, run }: { onOpen: OpenRefs; run: RunInfo | null })
             {answer && <>
               {answer.answerable ? <div className="answer-label"><Icon name="chat" size={15} />Answer</div>
               : <Badge tone="warn" icon="info">{serviceUnavailable ? "Answer service unavailable" : "The data cannot answer this"}</Badge>}
-              <AnswerText text={answer.answer} />
+              <AnswerText text={answer.answer} citations={answer.citations} onOpen={onOpen} />
               {sources.length > 0 && <section className="answer-evidence">
                 <div className="answer-evidence-heading"><h3>Cited records</h3><button className="link small" onClick={() => onOpen(turn.question, sources)}><Icon name="link" size={12} />View all {sources.length}</button></div>
                 <div className="citation-list">{sources.map(ref => <button key={JSON.stringify([ref.source, ref.ref])} className="citation"

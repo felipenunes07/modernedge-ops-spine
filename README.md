@@ -11,6 +11,12 @@ Leadership at a unionized building-services company cannot see who is in each bu
 
 The `pipeline` service runs once and writes `./output`. Then the interface is at http://localhost:3000, and the API is at http://localhost:8000.
 
+**Exploring the month.** In **Executive overview**, open an absence or dispatch rate to inspect the numerator, denominator, building contribution and underlying records. **All KPIs** connects the figures to their definition, calculation, sources and decisions. Set `KPI_DOCS_DIR` to the directory containing the client's `kpi_definitions.md` to show its original wording. Compose defaults to the extracted assessment's `package/ModernEdge_AI_Solutions_Engineer_Assessment/docs`. Without the document the UI labels its descriptions as implementation methodology. The workspace uses the finance entity name for a single-entity portfolio. Set `WORKSPACE_NAME` to name a multi-entity portfolio.
+
+**Closing and rerunning.** **Month close** lists outstanding coverage, payroll holds, roster corrections and payroll setup follow-ups. Open a coverage note to print it, save a PDF or download the client's text. Recording a follow-up stores an operator note. Matching an invoice still requires an invoice line from the finance system. Payroll decisions go through the existing review queue.
+
+**Run history** starts the same pipeline as the CLI with the configured payroll mode. It shows stages, detected files and formats, observed API/model retries, cache hits, payroll receipts and changes since the preceding comparable snapshot. A database lock prevents concurrent runs and conflicting reviews. Completed instrumented runs retain a downloadable ZIP with the six scored outputs, connector snapshot, write audit, timestamp, file hashes and backend code fingerprint. Older snapshots display only the details originally recorded. The ZIP contains client records and is intended for private use.
+
 | Variable | Default | Meaning |
 |---|---|---|
 | `DATA_DIR` | `./data` | Client files |

@@ -1,0 +1,25 @@
+.month-end .close-items {display:grid}
+.close-item {display:grid;grid-template-columns:minmax(0,1fr) auto;gap:.45rem 2rem;padding:1rem 0;border-bottom:1px solid var(--line)}
+.close-item h3,.run-heading h2 {margin:.25rem 0}
+.close-item p,.run-heading p {margin:.3rem 0}
+.close-item small,.run-heading small,.run-stages span,.close-form small {color:var(--muted)}
+.close-actions,.close-form > div,.run-heading,.run-heading > div:last-child {display:flex;align-items:center;flex-wrap:wrap;gap:1rem}
+.close-actions,.close-form {grid-column:1/-1}
+.close-amount,.run-counts dd {font-variant-numeric:tabular-nums;font-weight:650}
+.close-form {border-left:2px solid var(--accent);padding:.6rem 1rem;display:grid;gap:.6rem}
+.close-form label,.run-heading label {display:grid;gap:.35rem}
+.close-form textarea {width:100%;min-height:4rem;font:inherit}
+.run-heading {justify-content:space-between;padding:1rem 0}
+.run-heading label {font-size:.8rem}
+.run-counts {display:grid;grid-template-columns:repeat(auto-fit,minmax(13rem,1fr));gap:1rem;margin:.6rem 0}
+.run-counts div {border-top:1px solid var(--line);padding:.6rem 0}
+.run-counts dd {font-size:1.5rem;margin:0}
+.run-stages {padding-left:1.5rem}
+.run-stages li {padding:.45rem}
+.run-stages span {margin-left:1rem}
+.month-end td details {max-width:55ch}
+.month-end :is(td,h3,p,li) {overflow-wrap:anywhere}
+.month-findings article {padding:.65rem 0;border-bottom:1px solid var(--line)}
+.month-findings article:last-child {border:0}
+.month-findings p {font-size:.86rem;margin:.25rem 0;color:var(--muted);overflow-wrap:anywhere}
+@media(max-width:680px){.run-heading {align-items:flex-start}.run-heading select {max-width:85vw}.close-actions {gap:.65rem}}

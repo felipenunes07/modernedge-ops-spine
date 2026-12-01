@@ -1,0 +1,27 @@
+.metric-guide,.metric-calculation {margin:0 0 1.1rem;padding:.8rem 0 1rem;border-bottom:1px solid var(--line);color:var(--ink)}
+.metric-guide header {display:flex;align-items:baseline;justify-content:space-between;gap:.5rem 1rem;flex-wrap:wrap}
+.metric-guide h3,.metric-calculation h3 {font-size:.95rem;margin:0;font-weight:650}
+.metric-guide dl {margin:.65rem 0 0;font-size:.81rem;line-height:1.5}
+.metric-guide dl>div {display:grid;grid-template-columns:minmax(5.9rem,24%) 1fr;gap:.7rem;padding:.34rem 0}
+.metric-guide dt,.metric-guide small {color:var(--muted)}
+.metric-guide dd {margin:0;min-width:0;overflow-wrap:anywhere}
+.metric-guide dd small,.metric-guide dd a {display:block}
+.metric-guide dd a,.metric-ask {color:var(--accent-ink);font-weight:600;text-underline-offset:3px;font-size:.81rem}
+.metric-ask:focus-visible,.metric-guide a:focus-visible,.answer-inline-source:focus-visible {outline:2px solid currentColor;outline-offset:3px}
+.metric-calculation>strong {font-size:1.65rem;margin-top:.4rem;display:block;font-variant-numeric:tabular-nums}
+.metric-equation,.metric-calculation summary,.metric-parts {font-size:.84rem}
+.metric-parts {padding:0;list-style:none}
+.metric-parts li {display:flex;justify-content:space-between;gap:.65rem;padding:.3rem 0;border-bottom:1px solid var(--line)}
+.answer-inline-source {display:inline;border:0;background:none;color:var(--accent-ink);font:inherit;padding:0;text-decoration:underline;text-underline-offset:3px;cursor:pointer}
+.metric-raw-ask {margin:0 0 1rem}
+.metric-tie,.exec-alerts-disclosure {margin:.5rem 0 1rem;font-size:.82rem}
+.metric-tie h3 {font-size:.91rem}
+.exec-alerts-disclosure>summary {cursor:pointer;font-weight:600;color:var(--accent-ink);padding:.4rem 0}
+.exec-findings {min-width:0}
+@media (max-width:1080px) {.exec-findings {order:-1}}
+.exec-position.exec-four-measures {grid-template-columns:repeat(4,minmax(0,1fr))}
+@media (max-width:680px) {
+  .exec-position.exec-four-measures {grid-template-columns:repeat(2,minmax(0,1fr));row-gap:.85rem}
+  .exec-position.exec-four-measures button:nth-child(odd) {border-left:0;padding-left:2px}
+}
+@media (max-width:430px) {.metric-guide dl>div {grid-template-columns:6.1rem 1fr;gap:.3rem}.metric-parts li {display:block}.metric-parts li span {display:block}}

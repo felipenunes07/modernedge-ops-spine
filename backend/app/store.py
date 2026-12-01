@@ -18,10 +18,15 @@ from psycopg.types.json import Jsonb
 
 from .attendance import DISPATCH_SHIFT, on_site
 from .kpis import weekdays
+from . import run_events
+from .run_operations import SCHEMA as EXECUTION_SCHEMA
 
 SCHEMA = """
 CREATE TABLE IF NOT EXISTS run (
   id serial PRIMARY KEY, finished_at timestamptz DEFAULT now(), period text, summary jsonb);
+CREATE TABLE IF NOT EXISTS close_action (
+  period text, task_key text, state text NOT NULL, note text NOT NULL, updated_at timestamptz DEFAULT now(),
+  PRIMARY KEY(period, task_key));
 CREATE TABLE IF NOT EXISTS source_record (
   source text, ref text, data jsonb, PRIMARY KEY (source, ref));
 CREATE TABLE IF NOT EXISTS building (
@@ -68,6 +73,7 @@ CREATE TABLE IF NOT EXISTS review_action (
   action text, code text, note text, submission_id text, result text);
 CREATE TABLE IF NOT EXISTS audit_log (id serial PRIMARY KEY, at timestamptz DEFAULT now(), data jsonb);
 ALTER TABLE coverage ADD COLUMN IF NOT EXISTS backup_note text;
+ALTER TABLE absence ADD COLUMN IF NOT EXISTS notice_scenarios jsonb;
 ALTER TABLE ar_bucket ADD COLUMN IF NOT EXISTS refs jsonb;
 ALTER TABLE review_action ADD COLUMN IF NOT EXISTS employee_id text;
 CREATE INDEX IF NOT EXISTS shift_roster_idx ON shift_roster (building, date, shift);
@@ -94,7 +100,7 @@ class Store:
     def __init__(self, url: str):
         self.url = url
         with self.connect() as c:
-            c.execute(SCHEMA)
+            c.execute(SCHEMA + EXECUTION_SCHEMA)
             c.execute("REVOKE ALL ON ALL TABLES IN SCHEMA public FROM spine_reader")
             c.execute("GRANT USAGE ON SCHEMA public TO spine_reader")
             c.execute("GRANT SELECT ON " + ", ".join(READER_TABLES) + " TO spine_reader")
@@ -128,10 +134,15 @@ class Store:
                 "INSERT INTO shift_roster VALUES (%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s)",
                 [(*row[:-1], Jsonb(row[-1])) for row in shift_roster(r)])
             written = sum(1 for s in r.submissions if s.decision == "written")
-            cur.execute("INSERT INTO run (period, summary) VALUES (%s, %s)", [r.settings.period, Jsonb({
+            summary = {
                 "absences": len(r.submissions), "written": written, "held": len(r.submissions) - written,
                 "exceptions": len(r.exceptions.rows), "payroll_mode": r.settings.payroll_mode,
-                "ties_ok": all(t.ok for t in r.ties if t.exact)})])
+                "ties_ok": all(t.ok for t in r.ties if t.exact)}
+            cur.execute("INSERT INTO run (period, summary) VALUES (%s, %s) RETURNING id",
+                        [r.settings.period, Jsonb(summary)])
+            snapshot_id = cur.fetchone()[0]
+            if attempt := run_events.active.get():
+                attempt.publish(cur, r, snapshot_id, summary)
 
     def _entities(self, cur, r) -> None:
         end = r.settings.period_end
@@ -170,15 +181,16 @@ class Store:
             ev = s.event
             cur.execute("""INSERT INTO absence (source, source_ref, employee_id, employee_name, payroll_id, date,
                 shift, building, kind, code, rule, decision, submission_id, final_status, reason, confidence,
-                received_at, received_basis, message, summary, notes, duplicates, posting_id)
-                VALUES (%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s)""", [
+                received_at, received_basis, message, summary, notes, duplicates, posting_id, notice_scenarios)
+                VALUES (%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s)""", [
                 ev.message.source, ev.message.ref, ev.employee.id if ev.employee else None,
                 ev.employee.name if ev.employee else None,
                 ev.employee.payroll_id if ev.employee else None, ev.date, ev.shift, ev.building, ev.kind,
                 ev.coded.code if ev.coded else None, ev.coded.rule if ev.coded else None, s.decision,
                 s.submission_id or None, s.final_status or None, s.reason, ev.confidence, ev.received_at,
                 ev.message.received_basis, ev.message.text, ev.extraction.english_summary if ev.extraction else None,
-                Jsonb(ev.notes), Jsonb([[m.source, m.ref] for m in ev.duplicates]), ev.corroborating_posting])
+                Jsonb(ev.notes), Jsonb([[m.source, m.ref] for m in ev.duplicates]), ev.corroborating_posting,
+                Jsonb(ev.notice_scenarios) if ev.notice_scenarios else None])
         notes_dir = r.settings.output_dir / "backup_notes"
         for c in r.coverage:
             note = notes_dir / f"{c.id}.txt"

@@ -11,6 +11,7 @@ from zoneinfo import ZoneInfo
 
 import openpyxl
 
+from . import run_events as observe
 from .timeparse import (clean, date_part, day_first, month_first, parse_date as _parse_date, parse_date_in_order,
                         parse_stamp, parse_time_of_day)
 
@@ -110,9 +111,12 @@ def balances_for_period(rows: list[RosterRow], period_start: date, issues: list[
 
 def read_roster(data_dir: Path, issues: list[str] | None = None) -> list[RosterRow]:
     path = data_dir / "hr" / "hr_roster.csv"
+    observe.input_record(path, "CSV · HR roster")
     out = []
     text = path.read_text(encoding="utf-8-sig")
-    reader = csv.DictReader(io.StringIO(text), delimiter=_sniff(text))
+    delimiter = _sniff(text)
+    reader = csv.DictReader(io.StringIO(text), delimiter=delimiter)
+    headers = list(reader.fieldnames or [])
     reader.fieldnames = [re.sub(r"[\s-]+", "_", h.strip().lower()) for h in reader.fieldnames]
     missing = [c for c in ROSTER_REQUIRED if c not in reader.fieldnames]
     if missing and issues is not None:
@@ -154,6 +158,10 @@ def read_roster(data_dir: Path, issues: list[str] | None = None) -> list[RosterR
             ref=f"hr_roster.csv:{i}",
             balance_as_of=_as_of(sick_col),
         ))
+    balance_dates = sorted({row.balance_as_of.isoformat() for row in out if row.balance_as_of})
+    observe.input_record(path, "CSV · HR roster", len(out), 0, issues or [], headers=headers, delimiter=delimiter,
+                         balance_as_of=", ".join(balance_dates) or None,
+                         date_order="Day-first parser" if dayfirst else "Month-first parser")
     return out
 
 
@@ -228,15 +236,24 @@ def read_punches(data_dir: Path, issues: list[str] | None = None) -> tuple[list[
     site_codes: dict[str, str] = {}
     codes_file = next(ta.glob("*site_code*.csv"), None)
     if codes_file:
+        observe.input_record(codes_file, "CSV · clock site codes")
         with codes_file.open(encoding="utf-8-sig") as f:
-            for r in csv.DictReader(f):
+            code_rows = csv.DictReader(f)
+            count = 0
+            for r in code_rows:
                 site_codes[r["SiteCode"].strip()] = r["SiteName"].strip()
+                count += 1
+            observe.input_record(codes_file, "CSV · clock site codes", count, 0, headers=code_rows.fieldnames, delimiter=",")
     rows = []
+    file_stats = {}
     for path in sorted(ta.glob("*punch*.csv")):
+        observe.input_record(path, "CSV · time punches")
         with path.open(encoding="utf-8-sig") as f:
             reader = csv.DictReader(f)
+            file_stats[path] = {"accepted": 0, "rejected": 0, "issues": [], "headers": reader.fieldnames or []}
             cols = {k: next((c for c in names if c in reader.fieldnames), None) for k, names in PUNCH_COLUMNS.items()}
             if missing := [names[0] for k, names in PUNCH_COLUMNS.items() if cols[k] is None]:
+                file_stats[path].update(rejected=None, issues=["Missing columns: " + ", ".join(missing)])
                 if issues is None:
                     raise ValueError(f"{path.name} has no {', '.join(missing)} column")
                 issues.append(f"{path.name}: no {', '.join(missing)} column; file not read")
@@ -251,6 +268,8 @@ def read_punches(data_dir: Path, issues: list[str] | None = None) -> tuple[list[
                 try:
                     at = _punch_time(stamp, reference)
                 except ValueError as e:
+                    file_stats[path]["rejected"] += 1
+                    file_stats[path]["issues"].append(f"Row {i}: {e}")
                     if issues is None:
                         raise
                     issues.append(f"{path.name}:{i}: {e}")
@@ -266,6 +285,9 @@ def read_punches(data_dir: Path, issues: list[str] | None = None) -> tuple[list[
                     ref=f"{path.name}:{i}",
                     aware=_punch_aware(r[cols["at"]]),
                 ))
+                file_stats[path]["accepted"] += 1
+    for path, stats in file_stats.items():
+        observe.input_record(path, "CSV · time punches", delimiter=",", **stats)
     return punches, site_codes
 
 
@@ -315,12 +337,14 @@ def read_callout_log_with_issues(data_dir: Path) -> tuple[list[CalloutLogRow], l
     path = next((data_dir / "callouts").glob("*.xlsx"), None)
     if path is None:
         return [], []
+    observe.input_record(path, "XLSX · reception log")
     ws = openpyxl.load_workbook(path, data_only=True).worksheets[0]
     rows = list(ws.iter_rows(values_only=True))
     # header cells matched ignoring case, spaces and punctuation ('Taken By', 'TAKEN_BY', 'taken by:')
     keys = [[_col_key(h) for h in r] for r in rows]
     start = next((i for i, k in enumerate(keys) if {"time", "caller", "message"} <= set(k)), None)
     if start is None:
+        observe.input_record(path, "XLSX · reception log", 0, None, ["Missing Time, Caller and Message header."])
         return [], [(1, f"{path.name}: no header row with Time, Caller and Message columns")]
     idx = {k: i for i, k in enumerate(keys[start]) if k}
 
@@ -351,6 +375,8 @@ def read_callout_log_with_issues(data_dir: Path) -> tuple[list[CalloutLogRow], l
             message=str(cell(r, "message") or "").strip(),
             sent_to_ops=str(cell(r, "senttoops") or "").strip(),
         ))
+    observe.input_record(path, "XLSX · reception log", len(out), len(skipped), [f"Row {n}: {msg}" for n,msg in skipped],
+                         headers=[str(h) for h in rows[start] if h is not None], sheet=ws.title)
     return out, skipped
 
 
@@ -382,6 +408,7 @@ def read_chat_with_issues(data_dir: Path) -> tuple[list[ChatMessage], list[tuple
     path = next((data_dir / "callouts").glob("*.txt"), None)
     if path is None:
         return [], []
+    observe.input_record(path, "Text · manager chat")
     out: list[ChatMessage] = []
     issues: list[tuple[int, str]] = []
     lines = [raw.replace("\u200e", "").replace("\u200f", "").strip()
@@ -404,6 +431,9 @@ def read_chat_with_issues(data_dir: Path) -> tuple[list[ChatMessage], list[tuple
         if not sep:  # system line ("Messages and calls are end-to-end encrypted.")
             continue
         out.append(ChatMessage(at=at, author=author.strip(), text=text.strip(), line=n))
+    observe.input_record(path, "Text · manager chat", len(out), len(issues),
+                         [f"Line {n}: unrecognised message header" for n,_ in issues],
+                         date_order="Day-first parser" if dayfirst else "Month-first parser")
     return out, issues
 
 
@@ -423,10 +453,12 @@ def read_labor_budget(data_dir: Path) -> list[BudgetRow]:
     path = next((data_dir / "labor_budget").glob("*.xlsx"), None)
     if not path:
         return []
+    observe.input_record(path, "XLSX · labor budget")
     ws = openpyxl.load_workbook(path, data_only=False).worksheets[0]
     rows = list(ws.iter_rows(values_only=True))
     start = next((i for i, r in enumerate(rows) if r and _col_key(r[0]) == "building"), None)
     if start is None:
+        observe.input_record(path, "XLSX · labor budget", 0, None, ["Missing Building header."])
         return []
     out = []
     for n, r in enumerate(rows[start + 1:], start=start + 2):
@@ -438,4 +470,6 @@ def read_labor_budget(data_dir: Path) -> list[BudgetRow]:
             weekly_hours=Decimal(str(r[5] or 0)), rate=Decimal(str(r[6] or 0)),
             ref=f"{path.name}:{n}",
         ))
+    observe.input_record(path, "XLSX · labor budget", len(out), 0, headers=[str(h) for h in rows[start] if h is not None],
+                         sheet=ws.title)
     return out
