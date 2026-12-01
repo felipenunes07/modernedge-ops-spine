@@ -13,7 +13,7 @@ from pydantic import BaseModel
 from . import chat
 from .clients import PayrollClient
 from .config import Settings
-from .payroll_writer import Audit, PayrollWriter, Submission
+from .payroll_writer import Audit, PayrollWriter, Submission, absence_key
 from .store import Store
 
 settings = Settings()
@@ -172,7 +172,7 @@ def _decide(absence_id: int, a: dict, body: ReviewDecision):
         coded=SimpleNamespace(code=body.code, rule=f"approved in review: {body.note}"[:120]),
         received_at=a["received_at"] or datetime.combine(a["date"], datetime.min.time()),
         message=SimpleNamespace(source=a["source"], ref=a["source_ref"]))
-    sub = Submission(ev, f"ME:{a['source']}:{a['source_ref']}:{a['date']}", "written")
+    sub = Submission(ev, absence_key(a["source"], a["source_ref"], a["date"].isoformat(), a["payroll_id"]), "written")
     writer = PayrollWriter(payroll, Audit(settings.output_dir / "payroll_audit.jsonl", store),
                            dry_run=settings.payroll_mode == "dry-run", settle_timeout=30)
     writer.write(sub)
@@ -188,9 +188,10 @@ def _decide(absence_id: int, a: dict, body: ReviewDecision):
 
 def _record(a, action, code, note, submission_id, result):
     with psycopg.connect(settings.database_url) as c:
-        c.execute("INSERT INTO review_action (source, source_ref, date, action, code, note, submission_id, result) "
-                  "VALUES (%s,%s,%s,%s,%s,%s,%s,%s)",
-                  [a["source"], a["source_ref"], a["date"], action, code, note, submission_id, result])
+        c.execute("INSERT INTO review_action (source, source_ref, date, employee_id, action, code, note, submission_id, "
+                  "result) VALUES (%s,%s,%s,%s,%s,%s,%s,%s,%s)",
+                  [a["source"], a["source_ref"], a["date"], a["employee_id"] or "", action, code, note, submission_id,
+                   result])
 
 
 def _set(absence_id, decision, submission_id, final_status, reason, code=None):
@@ -246,7 +247,7 @@ def journey(absence_id: int):
     coverage = q("SELECT * FROM coverage WHERE (absent_employee_id = %s AND date = %s) OR posting_id = %s "
                  "ORDER BY posting_id", [a["employee_id"], a["date"], a["posting_id"]])
     invoices = [record("invoice_line", c["invoice_ref"]) for c in coverage if c["invoice_ref"]]
-    key = f"ME:{a['source']}:{a['source_ref']}:{a['date']}"
+    key = absence_key(a["source"], a["source_ref"], a["date"].isoformat() if a["date"] else "", a["payroll_id"] or "")
     payroll_log = q("SELECT at, data FROM audit_log WHERE data->>'key' = %s OR data->'body'->>'note' LIKE %s "
                     "ORDER BY id DESC LIMIT 20", [key, key + "%"])
     reviews = q("SELECT * FROM review_action WHERE source = %s AND source_ref = %s AND date IS NOT DISTINCT FROM %s "

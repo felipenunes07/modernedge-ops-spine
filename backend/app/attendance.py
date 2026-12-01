@@ -1,9 +1,20 @@
 """Time-clock attendance: which punches belong to a shift, and punches nobody was rostered for."""
 
 from datetime import date, datetime, time, timedelta
+from zoneinfo import ZoneInfo
 
 SHIFT_TIMES = {"DAY": (time(7, 0), time(15, 0)), "NIGHT": (time(16, 0), time(0, 0))}
 DISPATCH_SHIFT = {"D": "DAY", "N": "NIGHT"}  # dispatch writes D/N; everything else uses DAY/NIGHT
+
+
+def localize_punches(punches, buildings) -> None:
+    """Punches exported with a UTC offset are read on the wall clock of the building they were made at
+    (its dispatch time zone). Punches exported as local time are already on that clock."""
+    zone_by_site = {s: getattr(b, "timezone", None) or "America/New_York" for b in buildings.values() for s in b.ta_sites}
+    for p in punches:
+        zone = zone_by_site.get(p.site_text)
+        if p.aware is not None and zone:
+            p.at = p.aware.astimezone(ZoneInfo(zone)).replace(tzinfo=None)
 
 
 def shift_window(d: date, shift: str) -> tuple[datetime, datetime]:

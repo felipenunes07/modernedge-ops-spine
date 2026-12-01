@@ -113,6 +113,7 @@ class Punch:
     at: datetime  # naive local time
     device: str
     ref: str
+    aware: datetime | None = None  # the stamp with its UTC offset, when the export carried one
 
 
 def _badge(text: str) -> str:
@@ -129,11 +130,18 @@ def _punch_kind(text: str) -> str:
     return t
 
 
-def _punch_time(text: str) -> datetime:
+def _punch_aware(text: str) -> datetime | None:
+    t = text.strip()
+    if re.search(r"[+-]\d{2}:?\d{2}$|Z$", t):
+        return datetime.fromisoformat(t.replace("Z", "+00:00"))
+    return None
+
+
+def _punch_time(text: str, reference: datetime | None = None) -> datetime:
     t = text.strip()
     if re.search(r"[+-]\d{2}:?\d{2}$|Z$", t):
         return datetime.fromisoformat(t.replace("Z", "+00:00")).astimezone(LOCAL_TZ).replace(tzinfo=None)
-    stamp = parse_stamp(t.replace("T", " "), datetime.max)
+    stamp = parse_stamp(t.replace("T", " "), reference or datetime.now())
     if stamp is None:
         raise ValueError(f"unrecognised punch time {text!r}")
     return stamp
@@ -173,6 +181,7 @@ def read_punches(data_dir: Path) -> tuple[list[Punch], dict[str, str]]:
                     at=_punch_time(r[cols["at"]]),
                     device=r[cols["device"]].strip(),
                     ref=f"{path.name}:{i}",
+                    aware=_punch_aware(r[cols["at"]]),
                 ))
     return punches, site_codes
 
@@ -205,17 +214,31 @@ def _cell_date(v) -> date:
 def _cell_time(v):
     return parse_time_of_day(v)
 
+
+def _cell_time_or_none(v):
+    if v is None or (isinstance(v, str) and not v.strip()):
+        return None
+    return parse_time_of_day(v)
+
 def read_callout_log(data_dir: Path) -> list[CalloutLogRow]:
+    return read_callout_log_with_issues(data_dir)[0]
+
+
+def read_callout_log_with_issues(data_dir: Path) -> tuple[list[CalloutLogRow], list[tuple[int, str]]]:
     path = next((data_dir / "callouts").glob("*.xlsx"))
     ws = openpyxl.load_workbook(path, data_only=True).worksheets[0]
     rows = list(ws.iter_rows(values_only=True))
     header = [str(h).strip() if h is not None else "" for h in rows[0]]
     idx = {h: i for i, h in enumerate(header)}
-    out = []
+    out, skipped = [], []
     for n, r in enumerate(rows[1:], start=2):
         if not any(r):
             continue
-        logged = datetime.combine(_cell_date(r[idx["Date"]]), _cell_time(r[idx["Time"]]))
+        logged_time = _cell_time_or_none(r[idx["Time"]])
+        if logged_time is None:
+            skipped.append((n, "no time in the Time column"))
+            continue
+        logged = datetime.combine(_cell_date(r[idx["Date"]]), logged_time)
         out.append(CalloutLogRow(
             row=n,
             logged_at=logged,
@@ -226,7 +249,7 @@ def read_callout_log(data_dir: Path) -> list[CalloutLogRow]:
             message=str(r[idx["Message"]] or "").strip(),
             sent_to_ops=str(r[idx.get("Sent to Ops")] or "").strip() if "Sent to Ops" in idx else "",
         ))
-    return out
+    return out, skipped
 
 
 @dataclass
@@ -244,26 +267,38 @@ class ChatMessage:
 
 # iOS "[10/07/26, 9:47:00 PM] Name: text" (12 or 24 hour) and Android "10/07/26, 9:47 PM - Name: text"
 CHAT_LINE = re.compile(
-    r"^\[?(?P<d>\d{1,2}/\d{1,2}/\d{2,4}),\s*(?P<t>\d{1,2}:\d{2}(?::\d{2})?(?:\s*[AaPp]\.?[Mm]\.?)?)\]?\s*(?:-\s*)?(?P<rest>.*)$")
+    r"^\[?(?P<d>\d{1,4}[/.-]\d{1,2}[/.-]\d{2,4}),?\s+(?P<t>\d{1,2}:\d{2}(?::\d{2})?(?:\s*[AaPp]\.?\s?[Mm]\.?)?)\]?\s*(?:-\s*)?(?P<rest>.*)$")
+LOOKS_LIKE_HEADER = re.compile(r"^\[?\d{1,4}[/.-]\d{1,2}[/.-]\d{2,4}")
 
 
 def read_chat(data_dir: Path) -> list[ChatMessage]:
+    return read_chat_with_issues(data_dir)[0]
+
+
+def read_chat_with_issues(data_dir: Path) -> tuple[list[ChatMessage], list[tuple[int, str]]]:
+    """Messages, plus lines that look like a message header but could not be read (never glued silently)."""
     path = next((data_dir / "callouts").glob("*.txt"))
     out: list[ChatMessage] = []
-    for n, line in enumerate(path.read_text(encoding="utf-8-sig").splitlines(), start=1):
-        line = clean(line.replace("‎", "").replace("‏", ""))
+    issues: list[tuple[int, str]] = []
+    for n, raw in enumerate(path.read_text(encoding="utf-8-sig").splitlines(), start=1):
+        line = raw.replace("\u200e", "").replace("\u200f", "").strip()
         m = CHAT_LINE.match(line)
+        if m:
+            try:
+                at = datetime.combine(_parse_date(m["d"]), parse_time_of_day(m["t"]))
+            except ValueError:
+                m = None
         if not m:
-            if out and line:  # continuation of a multi-line message
+            if LOOKS_LIKE_HEADER.match(line):
+                issues.append((n, line))
+            elif out and line:  # continuation of a multi-line message
                 out[-1].text += "\n" + line
             continue
-        at = datetime.combine(_parse_date(m["d"]), parse_time_of_day(m["t"]))
-        rest = m["rest"]
-        author, sep, text = rest.partition(": ")
+        author, sep, text = m["rest"].partition(": ")
         if not sep:  # system line ("Messages and calls are end-to-end encrypted.")
             continue
         out.append(ChatMessage(at=at, author=author.strip(), text=text.strip(), line=n))
-    return out
+    return out, issues
 
 
 @dataclass

@@ -20,8 +20,8 @@ def test_relative_days():
     assert resolve_days([ref("TODAY"), ref("WEEKDAY", "FRI")], thu) == [thu, date(2026, 10, 23)]
     assert resolve_days([ref("WEEKDAY", "TUE")], thu) == [date(2026, 10, 27)]  # "jury duty on Tuesday"
     assert resolve_days([ref("WEEKDAY", "MON")], date(2026, 10, 9)) == [date(2026, 10, 12)]
-    # the same weekday means next week, not today
-    assert resolve_days([ref("WEEKDAY", "THU")], thu) == [date(2026, 10, 29)]
+    # the same weekday is today; the pipeline holds it unless dispatch confirms
+    assert resolve_days([ref("WEEKDAY", "THU")], thu) == [thu]
 
 
 def test_stated_contact_time_must_precede_the_message():

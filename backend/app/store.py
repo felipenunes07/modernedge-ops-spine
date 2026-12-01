@@ -69,6 +69,7 @@ CREATE TABLE IF NOT EXISTS review_action (
 CREATE TABLE IF NOT EXISTS audit_log (id serial PRIMARY KEY, at timestamptz DEFAULT now(), data jsonb);
 ALTER TABLE coverage ADD COLUMN IF NOT EXISTS backup_note text;
 ALTER TABLE ar_bucket ADD COLUMN IF NOT EXISTS refs jsonb;
+ALTER TABLE review_action ADD COLUMN IF NOT EXISTS employee_id text;
 CREATE INDEX IF NOT EXISTS shift_roster_idx ON shift_roster (building, date, shift);
 DO $$ BEGIN
   IF NOT EXISTS (SELECT FROM pg_roles WHERE rolname = 'spine_reader') THEN CREATE ROLE spine_reader NOLOGIN; END IF;
@@ -102,13 +103,14 @@ class Store:
     def connect(self):
         return psycopg.connect(self.url, autocommit=False)
 
-    def review_decisions(self) -> dict[tuple[str, str, str], dict]:
-        """The latest review decision per absence (source, source_ref, date), which every run re-applies."""
+    def review_decisions(self) -> dict[tuple[str, str, str, str], dict]:
+        """The latest review decision per absence (source, source_ref, date, employee), re-applied by every run."""
         with self.connect() as c:
-            rows = c.execute("SELECT DISTINCT ON (source, source_ref, date) source, source_ref, date, action, code, note "
-                             "FROM review_action WHERE action IN ('approve', 'reject') "
-                             "ORDER BY source, source_ref, date, at DESC").fetchall()
-        return {(r[0], r[1], r[2].isoformat() if r[2] else ""): {"action": r[3], "code": r[4], "note": r[5]}
+            rows = c.execute("SELECT DISTINCT ON (source, source_ref, date, employee_id) source, source_ref, date, "
+                             "coalesce(employee_id, ''), action, code, note FROM review_action "
+                             "WHERE action IN ('approve', 'reject') "
+                             "ORDER BY source, source_ref, date, employee_id, at DESC").fetchall()
+        return {(r[0], r[1], r[2].isoformat() if r[2] else "", r[3]): {"action": r[4], "code": r[5], "note": r[6]}
                 for r in rows}
 
     def audit(self, rec: dict) -> None:

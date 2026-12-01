@@ -24,7 +24,11 @@ class FakePayroll:
         self.lookup_fails_after_first = False
         self.lookups = 0
 
+    note_limit = None  # the real service keeps the first 40 characters of a note
+
     def _new(self, body):
+        if self.note_limit and body.get("note"):
+            body = {**body, "note": body["note"][:self.note_limit]}
         sid = next(self.ids)
         self.subs[sid] = {**body, "submission_id": sid, "status": "RECEIVED"}
         return sid

@@ -11,6 +11,7 @@ own writes. After writing, a reconciliation pass leaves exactly one live submiss
 and voids anything else of ours. Every request and response goes to the audit log.
 """
 
+import hashlib
 import json
 import logging
 import time
@@ -38,8 +39,20 @@ class Submission:
     reason: str = ""
 
 
+def absence_key(source: str, ref: str, day: str, payroll_id) -> str:
+    """15 characters: payroll keeps only the first 40 of a note, and two chat messages can share a timestamp,
+    so the key is a hash of everything that identifies one absence, the employee included."""
+    digest = hashlib.sha1(f"{source}|{ref}|{day}|{payroll_id}".encode()).hexdigest()[:12]
+    return f"{KEY_PREFIX}{digest}"
+
+
+def note_key(note: str | None) -> str:
+    return (note or "").split(" ", 1)[0]
+
+
 def event_key(ev: AbsenceEvent) -> str:
-    return f"{KEY_PREFIX}{ev.message.source}:{ev.message.ref}:{ev.date.isoformat()}"
+    return absence_key(ev.message.source, ev.message.ref, ev.date.isoformat() if ev.date else "",
+                       ev.employee.payroll_id if ev.employee else "")
 
 
 class Audit:
@@ -101,7 +114,8 @@ class PayrollWriter:
         emp_id, d = ev.employee.payroll_id, ev.date.isoformat()
         code = ev.coded.code
         body = {"employee_id": emp_id, "date": d, "code": code, "hours": 8,
-                "note": f"{sub.key} | received {ev.received_at:%m/%d %H:%M} | {ev.coded.rule}"}
+                "note": f"{sub.key} {ev.message.source} {ev.message.ref} | received {ev.received_at:%m/%d %H:%M} | "
+                        f"{ev.coded.rule}"}
 
         existing = self._live(emp_id, d)
         ours = [s for s in existing if (s.get("note") or "").startswith(KEY_PREFIX)]
@@ -175,7 +189,7 @@ class PayrollWriter:
             note = s.get("note") or ""
             if not note.startswith(KEY_PREFIX) or s["status"] not in LIVE:
                 continue
-            owner = by_key.get(note.split(" | ")[0])
+            owner = by_key.get(note_key(note))
             if owner is None:
                 orphans.append(s["submission_id"])
                 continue

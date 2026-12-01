@@ -1,5 +1,6 @@
 """Dispatch postings -> coverage shifts, overtime, billable amounts, invoice matching, backup notes."""
 
+import re
 from dataclasses import dataclass, field
 from datetime import date, datetime, time, timedelta
 from decimal import ROUND_HALF_UP, Decimal
@@ -176,9 +177,13 @@ def match_invoices(cov: list[Coverage], lines: list[InvoiceLine], buildings: dic
         else:
             pending.append((l, b))
     for l, b in pending:
-        shift = "N" if "night" in l.description.lower() else "D" if "day" in l.description.lower() else None
+        text = l.description.lower()
+        shift = "N" if re.search(r"\bnight\b", text) else "D" if re.search(r"\bday\b", text) else None
         cands = [c for c in cov if c.id not in taken and c.filled and c.building == b and c.date == l.service_date
                  and (shift is None or c.shift == shift)]
+        if not cands and l.service_date and shift != "D":  # a night shift billed on the date it ended
+            cands = [c for c in cov if c.id not in taken and c.filled and c.building == b and c.shift == "N"
+                     and c.date == l.service_date - timedelta(days=1)]
         named = [c for c in cands if c.covering and c.covering.hr.last_name.lower() in l.description.lower()
                  and c.covering.hr.first_name.lower() in l.description.lower()]
         cands = named or cands

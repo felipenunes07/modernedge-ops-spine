@@ -16,7 +16,7 @@ from pathlib import Path
 from . import callouts as co
 from .absence_rules import CodedAbsence
 from .clients import ApiError, DispatchClient, FinanceClient, PayrollClient
-from .attendance import unrostered_punches
+from .attendance import localize_punches, unrostered_punches
 from .config import Settings
 from .contracts import load_contracts
 from .coverage import attach_punches, backup_note, build_coverage, match_invoices
@@ -30,7 +30,8 @@ from .llm import Llm, LlmUnavailable
 from .names import match_building
 from .payroll_writer import Audit, PayrollWriter, Submission, event_key
 from .resolve import build_employees, resolve_clients, resolve_departments, match_badges, match_payroll, match_workers, resolve_buildings
-from .sources import read_callout_log, read_chat, read_labor_budget, read_punches, read_roster
+from .sources import (read_callout_log_with_issues, read_chat_with_issues, read_labor_budget, read_punches,
+                      read_roster)
 from .ties import tie_outs
 
 log = logging.getLogger("pipeline")
@@ -152,8 +153,13 @@ def process(s: Settings, snap: ApiSnapshot, reader, payroll, store=None) -> RunR
         object.__setattr__(s, "period", derive_period(punches))
     start, end = s.period_start, s.period_end
     log.info("period %s (%s to %s)", s.period, start, end)
-    log_rows = read_callout_log(s.data_dir)
-    chat = read_chat(s.data_dir)
+    log_rows, log_issues = read_callout_log_with_issues(s.data_dir)
+    chat, chat_issues = read_chat_with_issues(s.data_dir)
+    for row, issue in log_issues:
+        xlog.add("reception_log", str(row), issue, "row not processed; needs manual entry", 0.0)
+    for line, text in chat_issues:
+        xlog.add("area_manager_chat", f"line {line}", f"message header not readable: {text[:120]}",
+                 "message not processed; needs manual entry", 0.0)
     budget = read_labor_budget(s.data_dir)
     terms, wages = load_contracts(s.data_dir / "contracts", end, xlog, reader)
 
@@ -200,6 +206,7 @@ def process(s: Settings, snap: ApiSnapshot, reader, payroll, store=None) -> RunR
     # ---------------------------------------------------------------- resolve
     buildings = resolve_buildings(terms, roster, budget, punches, pafs, snap.finance_sites, snap.dispatch_sites,
                                   ta_codes, xlog)
+    localize_punches(punches, buildings)
     emps = build_employees(roster, buildings, pafs, start, end, xlog)
     match_payroll(emps, snap.payroll_employees, xlog)
     workers = match_workers(emps, snap.dispatch_workers, xlog)
@@ -210,7 +217,7 @@ def process(s: Settings, snap: ApiSnapshot, reader, payroll, store=None) -> RunR
     departments = resolve_departments(buildings, gl_lines, roster)
 
     # ---------------------------------------------------------------- call-outs
-    postings_idx = co.PostingIndex(snap.postings, site_building, emps)
+    postings_idx = co.PostingIndex(snap.postings, site_building, emps, workers)
     messages = co.build_messages(log_rows, chat)
     events = []
     for m in messages:
@@ -237,17 +244,7 @@ def process(s: Settings, snap: ApiSnapshot, reader, payroll, store=None) -> RunR
             ev.hold_reasons.append(f"code {ev.coded.code} not accepted by payroll")
 
     # a person's review decision outlives the run that asked for it
-    reviews = store.review_decisions() if store else {}
-    for ev in events:
-        decision = reviews.get((ev.message.source, ev.message.ref, ev.date.isoformat() if ev.date else ""))
-        if not decision or not ev.held:
-            continue
-        if decision["action"] == "reject":
-            ev.hold_reasons = [f"rejected in review: {decision['note'] or 'no note'}"]
-        elif ev.employee and ev.employee.payroll_id and ev.date and decision["code"] in payroll_codes:
-            ev.hold_reasons = []
-            ev.coded = CodedAbsence(ev.coded.ref if ev.coded else "", ev.date, decision["code"],
-                                    f"approved in review: {decision['note'] or 'no note'}"[:120])
+    apply_reviews(events, store.review_decisions() if store else {}, payroll_codes)
 
     # ---------------------------------------------------------------- payroll
     audit = Audit(out / "payroll_audit.jsonl", store)
@@ -306,6 +303,23 @@ def process(s: Settings, snap: ApiSnapshot, reader, payroll, store=None) -> RunR
     if store:
         store.save(res)
     return res
+
+
+def apply_reviews(events, reviews: dict, payroll_codes: set[str]) -> None:
+    """Re-apply review decisions, keyed by (source, ref, date, employee): two chat messages can share a timestamp."""
+    for ev in events:
+        key = (ev.message.source, ev.message.ref, ev.date.isoformat() if ev.date else "",
+               ev.employee.id if ev.employee else "")
+        decision = reviews.get(key)
+        if not decision or not ev.held:
+            continue
+        if decision["action"] == "reject":
+            ev.rejected = True
+            ev.hold_reasons = [f"rejected in review: {decision['note'] or 'no note'}"]
+        elif ev.employee and ev.employee.payroll_id and ev.date and decision["code"] in payroll_codes:
+            ev.hold_reasons = []
+            ev.coded = CodedAbsence(ev.coded.ref if ev.coded else "", ev.date, decision["code"],
+                                    f"approved in review: {decision['note'] or 'no note'}"[:120])
 
 
 def check_budget(budget, emps, buildings, wages, xlog) -> None:

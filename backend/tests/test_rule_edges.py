@@ -28,9 +28,17 @@ def test_a_floater_without_a_stated_shift_is_held(result):
     assert any("shift unknown" in h for h in ev.hold_reasons)
 
 
-def test_a_floater_with_a_stated_shift_is_coded(result):
-    ev = decide(result, "Teuta Berisha", absent("Teuta Berisha", "SICK", None, "NIGHT", [day("TODAY")]),
-                datetime(2026, 10, 14, 9, 0))
+def test_a_floater_assigned_that_day_is_coded(result):
+    teuta = result.employees["E10054"]
+    posting = {"posting_id": "P-X", "shift_date": "2026-10-14", "site_id": "S", "reason": "CALLOUT", "status": "FILLED",
+               "absent_employee_text": "someone", "events": [{"type": "ASSIGNED", "at": "2026-10-14T12:00:00Z",
+                                                               "worker_id": "W-T", "fill_type": "STANDARD"}]}
+    msg = Message("reception_log", "t", "Phone", datetime(2026, 10, 14, 9, 0), datetime(2026, 10, 14, 9, 0), "call logged",
+                  "Teuta Berisha", "")
+    idx = PostingIndex([posting], {}, result.employees, {"W-T": teuta})
+    ev = interpret(msg, absent("Teuta Berisha", "SICK", None, "NIGHT", [day("TODAY")]), result.employees,
+                   result.buildings, idx, 0.8)
+    code_events([ev], (date(2026, 10, 1), date(2026, 10, 31)))
     assert (ev.held, ev.coded.code) == (False, "SKP")
 
 

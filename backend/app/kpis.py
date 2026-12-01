@@ -117,7 +117,7 @@ def compute_kpis(buildings: dict[str, Building], emps: dict[str, Employee], even
             k[b].refs["scheduled_shifts"].append(e.id)
 
     for ev in events:
-        if not (ev.employee and ev.date and ev.kind) or not (start <= ev.date <= end):
+        if not (ev.employee and ev.date and ev.kind) or not (start <= ev.date <= end) or ev.rejected:
             continue
         if ev.date.weekday() >= 5 or not ev.employee.employed_on(ev.date):
             continue
@@ -214,12 +214,14 @@ def ar_aging(docs: list[ArDoc], as_of: date, log: ExceptionLog) -> tuple[dict[st
             log.add(f"{d.entity}/AR_OPEN", d.doc_no, f"dated {d.doc_date}, after {as_of}", "excluded from aging", 0.9)
             continue
         if d.doc_type == "PMT":
-            if d.apply_to and (d.entity, d.apply_to) in invoices:
+            target = invoices.get((d.entity, d.apply_to)) if d.apply_to else None
+            if target is not None and target.doc_date <= as_of:
                 applied[(d.entity, d.apply_to)] += d.amount  # payments are negative
             else:
                 # unapplied cash is open credit, aged from its own date like a credit memo
                 items.append(OpenItem(d, d.amount, d.doc_date, (as_of - d.doc_date).days, bucket((as_of - d.doc_date).days)))
-                log.add(f"{d.entity}/AR_OPEN", d.doc_no, f"payment applied to unknown document '{d.apply_to}'",
+                log.add(f"{d.entity}/AR_OPEN", d.doc_no,
+                        f"payment applied to '{d.apply_to}', which is unknown or dated after {as_of}",
                         "aged as open credit from its date", 0.6)
     for d in docs:
         if d.doc_date > as_of or d.doc_type == "PMT":

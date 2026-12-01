@@ -98,7 +98,7 @@ def test_yesterday_and_weekday_references_across_weekends():
     assert resolve_days([ref("YESTERDAY")], mon) == [date(2026, 10, 11)]
     assert resolve_days([ref("TOMORROW")], fri) == [date(2026, 10, 10)]  # a Saturday: held later as a weekend
     assert resolve_days([ref("WEEKDAY", "MON")], fri) == [mon]
-    assert resolve_days([ref("WEEKDAY", "FRI")], fri) == [date(2026, 10, 16)]
+    assert resolve_days([ref("WEEKDAY", "FRI")], fri) == [fri]
     assert resolve_days([ref("TODAY"), ref("TOMORROW")], date(2026, 10, 30)) == [date(2026, 10, 30), date(2026, 10, 31)]
     assert resolve_days([ref("DATE", d="2026-11-02")], date(2026, 10, 30)) == [date(2026, 11, 2)]
     assert resolve_days([ref("TOMORROW")], date(2026, 12, 31)) == [date(2027, 1, 1)]
@@ -234,3 +234,18 @@ def test_assignment_history_is_read_in_time_order():
         {"type": "ASSIGNED", "at": "2026-10-09T13:00:00Z", "worker_id": "W-1", "fill_type": "STANDARD"},
     ]
     assert final_assignment(events) == ("W-2", "OT")
+
+
+def test_offset_punches_take_their_buildings_time_zone():
+    from types import SimpleNamespace
+
+    from app.attendance import localize_punches
+    from app.sources import Punch, _punch_aware
+    chicago = SimpleNamespace(name="Lakeside", ta_sites={"LAKE"}, timezone="America/Chicago")
+    ny = SimpleNamespace(name="Halcyon Tower", ta_sites={"HAL"}, timezone="America/New_York")
+    stamp = "2026-10-19T12:00:00Z"
+    ps = [Punch("1", "x", "LAKE", "IN", _punch_time(stamp), "", "a", _punch_aware(stamp)),
+          Punch("1", "x", "HAL", "IN", _punch_time(stamp), "", "b", _punch_aware(stamp)),
+          Punch("1", "x", "LAKE", "IN", datetime(2026, 10, 1, 6, 50), "", "c", None)]  # local, no offset: kept
+    localize_punches(ps, {"Lakeside": chicago, "Halcyon Tower": ny})
+    assert [p.at for p in ps] == [datetime(2026, 10, 19, 7, 0), datetime(2026, 10, 19, 8, 0), datetime(2026, 10, 1, 6, 50)]

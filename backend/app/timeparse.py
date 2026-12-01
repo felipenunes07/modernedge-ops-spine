@@ -11,7 +11,8 @@ from datetime import date, datetime, time, timedelta
 EXCEL_EPOCH = date(1899, 12, 30)
 _SPACES = re.compile(r"[\s   ]+")
 _TIME_FORMATS = ("%I:%M:%S %p", "%I:%M %p", "%I:%M:%S%p", "%I:%M%p", "%H:%M:%S", "%H:%M")
-_DATE_FORMATS = ("%m/%d/%Y", "%m/%d/%y", "%Y-%m-%d", "%d-%b-%y", "%d-%b-%Y", "%m-%d-%Y", "%Y/%m/%d")
+_DATE_FORMATS = ("%m/%d/%Y", "%m/%d/%y", "%Y-%m-%d", "%d-%b-%y", "%d-%b-%Y", "%m-%d-%Y", "%Y/%m/%d",
+                 "%b %d, %Y", "%B %d, %Y", "%b %d %Y", "%d/%m/%Y", "%d.%m.%Y")  # day-first only when month-first fails
 
 
 def clean(text: str) -> str:
@@ -64,7 +65,13 @@ def parse_stamp(value, reference: datetime) -> datetime | None:
         return None
     if isinstance(value, datetime):
         return value
-    m = _STAMP.match(clean(value).upper())
+    if isinstance(value, (int, float)) and not isinstance(value, bool) and value > 59:  # Excel serial date-time
+        return datetime.combine(EXCEL_EPOCH, time()) + timedelta(days=float(value))
+    text = clean(value).upper()
+    if re.fullmatch(r"\d{1,2}:\d{2}(?::\d{2})?(?: ?[AP]M)?", text):  # time only: the latest such moment before reading
+        t = datetime.combine(reference.date(), parse_time_of_day(text))
+        return t if t <= reference else t - timedelta(days=1)
+    m = _STAMP.match(text)
     if not m:
         return None
     d_text, t_part = m["d"], parse_time_of_day(m["t"])

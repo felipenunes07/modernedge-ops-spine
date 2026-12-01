@@ -46,8 +46,9 @@ def test_review_decisions_survive_the_next_run(tmp_path, scratch_db_url):
     store = Store(URL)
     with psycopg.connect(URL) as c:
         c.execute("DELETE FROM review_action WHERE note = 'golden review test'")
-        c.execute("INSERT INTO review_action (source, source_ref, date, action, code, note, submission_id, result) "
-                  "VALUES ('reception_log', '31', '2026-10-19', 'approve', 'SKP', 'golden review test', 'SUB-R', 'written')")
+        c.execute("INSERT INTO review_action (source, source_ref, date, employee_id, action, code, note, submission_id, "
+                  "result) VALUES ('reception_log', '31', '2026-10-19', 'E10033', 'approve', 'SKP', 'golden review test', "
+                  "'SUB-R', 'written')")
     try:
         s = Settings(data_dir=root / "data", output_dir=tmp_path, period="2026-10", payroll_mode="live")
         fake = FakePayroll([])

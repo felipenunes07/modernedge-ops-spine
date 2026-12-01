@@ -58,9 +58,10 @@ AbsenceType = Literal["SICK", "CLINIC", "BEREAVEMENT", "JURY", "FAMILY_EMERGENCY
 
 
 class DayReference(BaseModel):
-    kind: Literal["TODAY", "TOMORROW", "YESTERDAY", "WEEKDAY", "DATE"] = Field(
+    kind: Literal["TODAY", "TOMORROW", "YESTERDAY", "WEEKDAY", "PAST_WEEKDAY", "DATE"] = Field(
         description="TODAY for today/tonight/this morning; TOMORROW for tomorrow; YESTERDAY for yesterday or "
-                    "last night; WEEKDAY for a named weekday ('on Monday', 'Friday'); DATE for an explicit "
+                    "last night; WEEKDAY for a coming named weekday ('on Monday', 'Friday'); PAST_WEEKDAY for a "
+                    "named weekday already gone ('I missed Monday', 'was out Friday'); DATE for an explicit "
                     "calendar date")
     weekday: Literal["MON", "TUE", "WED", "THU", "FRI", "SAT", "SUN"] | None
     date: str | None = Field(description="YYYY-MM-DD, only when kind is DATE")
@@ -89,6 +90,9 @@ class CalloutExtraction(BaseModel):
         description="HH:MM (24h) if the message states when the worker actually made contact, different "
                     "from the message time, e.g. 'texted me this morning around 10:32' -> '10:32', "
                     "'it's about 11 in the morning' -> '11:00'. Otherwise null")
+    stated_contact_day: DayReference | None = Field(
+        default=None, description="The day of stated_contact_time when the message says it was not today "
+                                  "('texted me yesterday at 06:30' -> YESTERDAY); null when today or not stated")
     english_summary: str = Field(description="One-line English translation/summary of the message")
     confidence: float = Field(description="0 to 1: how sure you are about the fields above")
 

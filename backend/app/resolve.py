@@ -74,17 +74,16 @@ class Employee:
         return True
 
     def home_building(self, d: date) -> str | None:
-        """Roster home building, overridden by fully-approved PAF transfers from their effective date."""
-        changes = sorted(self.home_changes, key=lambda c: c.effective)
-        if not changes:
+        """Roster home building, overridden by fully-approved PAF transfers from their effective date.
+        Before the first transfer the employee is at that transfer's 'from' building (stored at date.min)."""
+        real = sorted((c for c in self.home_changes if c.effective != date.min), key=lambda c: c.effective)
+        if not real:
             return self.buildings_by_code.get(self.hr.home_location)
-        current = None
-        for c in changes:
+        current = next((c.building for c in self.home_changes if c.effective == date.min and c.source == real[0].source),
+                       self.buildings_by_code.get(self.hr.home_location))
+        for c in real:
             if c.effective <= d:
                 current = c.building
-        if current is None:
-            # before the first transfer: the transfer's "from" building is stored as effective=date.min
-            return self.buildings_by_code.get(self.hr.home_location)
         return current
 
 

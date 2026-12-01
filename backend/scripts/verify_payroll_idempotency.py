@@ -60,6 +60,8 @@ def main() -> int:
             "voids": sum(1 for a in audit if a["action"] == "void"),
             "final_status": dict(Counter(x.final_status for x in written)),
             "ids_match_payroll": {x.submission_id for x in written} == {x["submission_id"] for x in subs},
+            "orphans_reported": sum(1 for e in res.exceptions.rows if "earlier submission of ours" in e.issue),
+            "longest_note_kept": max(len(x.get("note") or "") for x in subs) if subs else 0,
         })
         print(json.dumps(runs[-1]))
 
@@ -72,6 +74,8 @@ def main() -> int:
         "second run leaves payroll unchanged": second["all_in_payroll"] == first["all_in_payroll"]
         and second["live_in_payroll"] == first["live_in_payroll"],
         "every written absence ends POSTED": set(first["final_status"]) == {"POSTED"},
+        "no absence of ours is reported as an orphan on either run": first["orphans_reported"] == 0
+        and second["orphans_reported"] == 0,
     }
     for name, ok in checks.items():
         print(("PASS " if ok else "FAIL ") + name)
