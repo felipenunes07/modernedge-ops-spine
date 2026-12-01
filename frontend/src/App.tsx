@@ -37,7 +37,7 @@ function Payroll({ onOpen }: { onOpen: (t: string, r: Ref[]) => void }) {
   );
 }
 
-function Exceptions() {
+function Exceptions({ onOpen }: { onOpen: (t: string, r: Ref[]) => void }) {
   const [rows, setRows] = useState<ExceptionRow[]>([]);
   const [filter, setFilter] = useState("");
   useEffect(() => { api.exceptions().then(setRows); }, []);
@@ -46,9 +46,10 @@ function Exceptions() {
     <section className="card">
       <div className="card-head"><h2>Exceptions ({shown.length})</h2><input placeholder="Filter" value={filter} onChange={(e) => setFilter(e.target.value)} /></div>
       <table className="grid">
-        <thead><tr><th>Source</th><th>Record</th><th>Issue</th><th>Action taken</th><th className="num">Conf.</th></tr></thead>
+        <thead><tr><th>Source</th><th>Record</th><th>Issue</th><th>Action taken</th><th className="num">Conf.</th><th /></tr></thead>
         <tbody>{shown.map((e) => (
-          <tr key={e.id}><td className="small">{e.source}</td><td className="small"><code>{e.record_ref}</code></td><td>{e.issue}</td><td className="muted">{e.action_taken}</td><td className="num">{e.confidence}</td></tr>
+          <tr key={e.id}><td className="small">{e.source}</td><td className="small"><code>{e.record_ref}</code></td><td>{e.issue}</td><td className="muted">{e.action_taken}</td><td className="num">{e.confidence}</td>
+            <td>{e.refs?.length ? <button className="link" onClick={() => onOpen(e.record_ref, e.refs ?? [])}>sources</button> : null}</td></tr>
         ))}</tbody>
       </table>
     </section>
@@ -97,7 +98,7 @@ export default function App() {
         {tab === "billing" && <Billing onOpen={open} />}
         {tab === "review" && <ReviewQueue onOpen={open} />}
         {tab === "chat" && <Chat onOpen={open} />}
-        {tab === "exceptions" && <Exceptions />}
+        {tab === "exceptions" && <Exceptions onOpen={open} />}
       </main>
       {panel && <SourcePanel title={panel.title} refs={panel.refs} onClose={() => setPanel(null)} />}
     </div>

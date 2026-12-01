@@ -49,6 +49,12 @@ These hold for any dataset with this structure. Each names the conflict or ambig
 - **Clients** are one record each: the agreement's client, the legal entity that signed it (matched to the ERP's entities), and every ERP customer record it is invoiced as. An invoiced customer missing from the customer master, inactive, billed by a different entity, or a client with a second customer record never invoiced, is listed.
 - **Departments** are one record each: ledger code, building, the entities whose GL carries it, and its GL total.
 
+### Review queue and the building view
+- **Review decisions persist.** A reviewer's approve or reject is stored apart from the run's tables and re-applied by every later run, so an approved absence stays written (adopted from payroll, never posted twice) and a rejected one stays held with the reviewer's note.
+- **A reviewer can choose a different code than the rules propose** only with a note saying why; the note goes to payroll and the audit log. Held absences exist precisely where the rules cannot decide (an unverifiable voicemail time, a payroll record not yet active), so a person must be able to choose.
+- **Call-outs known only to dispatch** are listed in exceptions and the review queue, not in `payroll_submissions.csv`, whose `source` the README limits to the reception log and the chat.
+- **"Live" building view** means the view as of the latest run, which reads every source fresh. Re-running from the interface is not offered because a run writes to payroll; running `docker compose up` again refreshes it and converges without duplicate writes.
+
 ### Coverage, billing and finance
 - **Assignment.** The covering worker is the last `ASSIGNED` not followed by `UNASSIGNED`. A `FILLED` posting with nobody assigned is flagged.
 - **Base rate of the covering employee** is their own classification's rate: CBA 2026 for bargaining unit, the rate card for non-union and temps. Why: the KPI definitions say base rate and burden belong to the covering employee, and the client's own coverage invoices reproduce to the cent with that rule. The CBA says floaters are paid at the covered post's class with a Cleaner floor; that conflicts with the KPI definition, which governs these figures.

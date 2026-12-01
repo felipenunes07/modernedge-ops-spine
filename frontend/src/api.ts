@@ -114,7 +114,7 @@ export type Absence = {
   actions: { action: string; code: string | null; note: string; result: string; at: string }[] | null;
 };
 
-export type ExceptionRow = { id: number; source: string; record_ref: string; issue: string; action_taken: string; confidence: number };
+export type ExceptionRow = { id: number; source: string; record_ref: string; issue: string; action_taken: string; confidence: number; refs?: Ref[] | null };
 
 export type SourceRecord = { source: string; ref: string; data: Record<string, unknown> };
 

@@ -18,7 +18,7 @@ class Tie:
     right_label: str
     right: Decimal
     exact: bool
-    refs: list = None
+    refs: list | None = None
 
     @property
     def diff(self) -> Decimal:

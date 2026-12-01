@@ -40,7 +40,8 @@ function Item({ a, onDone, onOpen }: { a: Absence; onDone: () => void; onOpen: (
         <div className="controls">
           <label>Code <select value={code} onChange={(e) => setCode(e.target.value)}>{CODES.map((c) => <option key={c}>{c}</option>)}</select></label>
           <input placeholder="Note for the audit log" value={note} onChange={(e) => setNote(e.target.value)} />
-          <button disabled={busy || !a.payroll_id || !a.date} onClick={() => decide("approve")}>Approve and write</button>
+          <button disabled={busy || !a.payroll_id || !a.date || (code !== a.code && !note.trim())} onClick={() => decide("approve")}>Approve and write</button>
+          {code !== a.code && !note.trim() && <span className="warn-text small">A code other than the proposed {a.code} needs a note.</span>}
           <button className="ghost" disabled={busy} onClick={() => decide("reject")}>Reject</button>
           {!a.payroll_id && <span className="muted small">No payroll record for this worker; it can only be rejected.</span>}
         </div>

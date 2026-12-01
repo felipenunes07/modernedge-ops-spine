@@ -14,6 +14,7 @@ from datetime import date
 from pathlib import Path
 
 from . import callouts as co
+from .absence_rules import CodedAbsence
 from .clients import ApiError, DispatchClient, FinanceClient, PayrollClient
 from .attendance import unrostered_punches
 from .config import Settings
@@ -235,6 +236,19 @@ def process(s: Settings, snap: ApiSnapshot, reader, payroll, store=None) -> RunR
         if ev.coded and ev.coded.code and ev.coded.code not in payroll_codes:
             ev.hold_reasons.append(f"code {ev.coded.code} not accepted by payroll")
 
+    # a person's review decision outlives the run that asked for it
+    reviews = store.review_decisions() if store else {}
+    for ev in events:
+        decision = reviews.get((ev.message.source, ev.message.ref, ev.date.isoformat() if ev.date else ""))
+        if not decision or not ev.held:
+            continue
+        if decision["action"] == "reject":
+            ev.hold_reasons = [f"rejected in review: {decision['note'] or 'no note'}"]
+        elif ev.employee and ev.employee.payroll_id and ev.date and decision["code"] in payroll_codes:
+            ev.hold_reasons = []
+            ev.coded = CodedAbsence(ev.coded.ref if ev.coded else "", ev.date, decision["code"],
+                                    f"approved in review: {decision['note'] or 'no note'}"[:120])
+
     # ---------------------------------------------------------------- payroll
     audit = Audit(out / "payroll_audit.jsonl", store)
     writer = PayrollWriter(payroll, audit, dry_run=s.payroll_mode == "dry-run")
@@ -277,7 +291,7 @@ def process(s: Settings, snap: ApiSnapshot, reader, payroll, store=None) -> RunR
                  "reception log or the chat", "absence not in payroll; a person must confirm the reason and code it",
                  0.0)
     unrostered = unrostered_punches(punches, badges, buildings, cov, (start, end))
-    for e, b, d, shift, p, why in unrostered:
+    for e, b, d, shift, p, _kind, why in unrostered:
         xlog.add("time_attendance", p.ref, why,
                  "shown in the building view; not counted as scheduled or covering", 0.5)
     kpis = compute_kpis(buildings, emps, events, cov, invoice_lines, gl_lines, s.period, start, end, xlog)

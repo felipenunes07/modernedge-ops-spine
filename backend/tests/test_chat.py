@@ -40,3 +40,10 @@ def test_invented_citations_are_dropped(db):
     ok, bad = verify_citations(db, [Citation(source="chat_test", ref="R1"), Citation(source="invoice_line", ref="NOPE#9")])
     assert ok == [{"source": "chat_test", "ref": "R1"}]
     assert bad == [{"source": "invoice_line", "ref": "NOPE#9"}]
+
+
+def test_model_sql_cannot_reach_server_files_or_audit_tables(db):
+    out = json.loads(run_sql(db, "SELECT pg_read_file('postgresql.conf') AS f"))
+    assert "error" in out and "permission denied" in out["error"]
+    out = json.loads(run_sql(db, "SELECT count(*) FROM audit_log"))
+    assert "error" in out and "permission denied" in out["error"]

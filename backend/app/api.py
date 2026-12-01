@@ -19,7 +19,11 @@ from .store import Store
 settings = Settings()
 store = Store(settings.database_url)
 app = FastAPI(title="ModernEdge ops spine")
-app.add_middleware(CORSMiddleware, allow_origins=["*"], allow_methods=["*"], allow_headers=["*"])
+# the interface is served from the same origin (nginx); only the local dev server needs CORS
+app.add_middleware(CORSMiddleware, allow_origins=["http://localhost:5173"], allow_methods=["*"], allow_headers=["*"])
+
+
+ON_POST = ("present", "replacement", "overtime")
 
 
 def q(sql: str, params=None) -> list[dict]:
@@ -61,18 +65,19 @@ def building_shift(name: str, day: date, shift: str):
              "ORDER BY role, status, employee_name", [name, day, shift.upper()])
     if not rows:
         return {"building": name, "date": day, "shift": shift.upper(), "contracted": None, "rows": []}
-    on_post = sum(1 for r in rows if r["status"] in ("present", "replacement", "overtime"))
+    on_post = sum(1 for r in rows if r["status"] in ON_POST)
     return {"building": name, "date": day, "shift": shift.upper(), "contracted": rows[0]["contracted"],
             "on_post": on_post, "rows": rows}
 
 
 @app.get("/api/buildings/{name}/days")
 def building_days(name: str):
-    return q("SELECT date, shift, contracted, count(*) FILTER (WHERE status IN ('present','replacement','overtime')) "
+    return q("SELECT date, shift, contracted, count(*) FILTER (WHERE status = ANY(%s)) "
              "AS on_post, count(*) FILTER (WHERE status = 'absent') AS absent, "
              "count(*) FILTER (WHERE role = 'open post') AS open_posts, "
              "count(*) FILTER (WHERE status = 'no punch') AS no_punch "
-             "FROM shift_roster WHERE building = %s GROUP BY date, shift, contracted ORDER BY date, shift", [name])
+             "FROM shift_roster WHERE building = %s GROUP BY date, shift, contracted ORDER BY date, shift",
+             [list(ON_POST), name])
 
 
 @app.get("/api/sources/{source}/{ref:path}")
@@ -107,7 +112,7 @@ def review_queue():
     return {
         "absences": q("SELECT a.*, (SELECT json_agg(r ORDER BY r.at) FROM review_action r WHERE r.source = a.source "
                       "AND r.source_ref = a.source_ref AND r.date IS NOT DISTINCT FROM a.date) AS actions "
-                      "FROM absence a WHERE a.decision = 'held_for_review' ORDER BY a.date"),
+                      "FROM absence a WHERE a.decision IN ('held_for_review', 'deciding') ORDER BY a.date"),
         "low_confidence_exceptions": q("SELECT * FROM exception WHERE confidence < %s ORDER BY confidence, source",
                                        [settings.review_threshold]),
     }
@@ -119,22 +124,45 @@ class ReviewDecision(BaseModel):
     note: str = ""
 
 
+def claim_for_review(absence_id: int) -> dict | None:
+    """Move a held absence to 'deciding' in one statement, so two reviewers cannot both write it."""
+    rows = q("UPDATE absence SET decision = 'deciding' WHERE id = %s AND decision = 'held_for_review' RETURNING *",
+             [absence_id])
+    return rows[0] if rows else None
+
+
+def release_claim(absence_id: int) -> None:
+    q("UPDATE absence SET decision = 'held_for_review' WHERE id = %s AND decision = 'deciding' RETURNING id", [absence_id])
+
+
 @app.post("/api/review/{absence_id}")
 def review(absence_id: int, body: ReviewDecision):
-    rows = q("SELECT * FROM absence WHERE id = %s", [absence_id])
-    if not rows:
-        raise HTTPException(404, "no such absence")
-    a = rows[0]
-    if a["decision"] != "held_for_review":
-        raise HTTPException(409, f"absence is already {a['decision']}")
+    if body.action not in ("approve", "reject") or (body.action == "approve" and not body.code):
+        raise HTTPException(422, "action must be reject, or approve with a code")
+    a = claim_for_review(absence_id)
+    if a is None:
+        current = q("SELECT decision FROM absence WHERE id = %s", [absence_id])
+        raise HTTPException(404 if not current else 409,
+                            "no such absence" if not current else f"absence is already {current[0]['decision']}")
+    try:
+        return _decide(absence_id, a, body)
+    except HTTPException:
+        release_claim(absence_id)
+        raise
+    except Exception as e:  # payroll down or refused: nothing half-done stays claimed
+        release_claim(absence_id)
+        raise HTTPException(502, f"payroll could not be reached: {e}") from e
+
+
+def _decide(absence_id: int, a: dict, body: ReviewDecision):
     if body.action == "reject":
         _record(a, "reject", None, body.note, None, "not written")
         _set(absence_id, "rejected", None, None, f"rejected in review: {body.note}")
         return {"result": "rejected"}
-    if body.action != "approve" or not body.code:
-        raise HTTPException(422, "approve needs a code")
     if not (a["payroll_id"] and a["date"]):
         raise HTTPException(422, "absence has no payroll employee or date; it cannot be written")
+    if body.code != a["code"] and not body.note.strip():
+        raise HTTPException(422, f"the rules propose {a['code']}; a different code needs a note saying why")
     payroll = PayrollClient(settings)
     valid = {c["code"] for c in payroll.codes()}
     if body.code not in valid:
@@ -151,6 +179,8 @@ def review(absence_id: int, body: ReviewDecision):
     if sub.decision == "written":
         writer.settle([sub])
         _set(absence_id, "written", sub.submission_id, sub.final_status, f"approved in review: {body.note}", body.code)
+    else:
+        release_claim(absence_id)
     _record(a, "approve", body.code, body.note, sub.submission_id, sub.decision + (f" ({sub.reason})" if sub.reason else ""))
     return {"result": sub.decision, "submission_id": sub.submission_id, "final_status": sub.final_status,
             "reason": sub.reason}
@@ -172,7 +202,9 @@ def _set(absence_id, decision, submission_id, final_status, reason, code=None):
 
 @app.get("/api/exceptions")
 def exceptions():
-    return q("SELECT * FROM exception ORDER BY confidence, source")
+    return q("SELECT e.*, (SELECT json_agg(json_build_object('source', s.source, 'ref', s.ref)) FROM source_record s "
+             "WHERE s.ref = e.record_ref OR s.ref = split_part(e.record_ref, ' ', 1)) AS refs "
+             "FROM exception e ORDER BY e.confidence, e.source")
 
 
 @app.get("/api/coverage")

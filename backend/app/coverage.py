@@ -4,7 +4,7 @@ from dataclasses import dataclass, field
 from datetime import date, datetime, time, timedelta
 from decimal import ROUND_HALF_UP, Decimal
 
-from .attendance import SHIFT_TIMES, on_site
+from .attendance import DISPATCH_SHIFT, SHIFT_TIMES, on_site
 from .contracts import WageSchedule
 from .exceptions import ExceptionLog
 from .finance_reports import InvoiceLine
@@ -141,7 +141,7 @@ def attach_punches(cov: list[Coverage], punches: list[Punch], badges: dict[str, 
         if not (c.covering and c.filled and c.building):
             continue
         pin, pout = on_site(by_emp.get(c.covering.id, []), buildings[c.building].ta_sites, c.date,
-                            "DAY" if c.shift == "D" else "NIGHT")
+                            DISPATCH_SHIFT[c.shift])
         c.on_site = (pin.at if pin else None, pout.at if pout else None)
         c.punch_refs = [p.ref for p in (pin, pout) if p]
 
@@ -211,7 +211,7 @@ def fmt_t(t: datetime | None) -> str:
 
 
 def backup_note(c: Coverage, b: Building) -> str:
-    start_t, end_t = SHIFT_TIMES["DAY" if c.shift == "D" else "NIGHT"]
+    start_t, end_t = SHIFT_TIMES[DISPATCH_SHIFT[c.shift]]
     position = c.absent.hr.job_class if c.absent else "Not recorded"
     if b.terms.backup_template == "A":
         lines = [

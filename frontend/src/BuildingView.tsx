@@ -73,9 +73,11 @@ export function BuildingView({ onOpen }: { onOpen: (title: string, refs: Ref[]) 
         <section className="card">
           <div className="card-head">
             <h2>{view.building} · {view.date} · {view.shift === "DAY" ? "Day" : "Night"}</h2>
-            <span className={`pill ${view.on_post !== undefined && view.contracted !== null && view.on_post < view.contracted ? "warn" : "ok"}`}>
+            <button className={`pill ${view.on_post !== undefined && view.contracted !== null && view.on_post < view.contracted ? "warn" : "ok"}`}
+              onClick={() => onOpen(`${view.building} ${view.date} ${view.shift.toLowerCase()}: on post and contracted`,
+                [{ source: "contract", ref: view.building }, ...view.rows.filter((r) => ["present", "replacement", "overtime"].includes(r.status)).flatMap((r) => r.refs)])}>
               {view.on_post ?? 0} on post of {view.contracted ?? "?"} contracted
-            </span>
+            </button>
           </div>
           <table className="grid">
             <thead>

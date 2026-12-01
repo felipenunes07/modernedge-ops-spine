@@ -3,6 +3,7 @@
 from datetime import date, datetime, time, timedelta
 
 SHIFT_TIMES = {"DAY": (time(7, 0), time(15, 0)), "NIGHT": (time(16, 0), time(0, 0))}
+DISPATCH_SHIFT = {"D": "DAY", "N": "NIGHT"}  # dispatch writes D/N; everything else uses DAY/NIGHT
 
 
 def shift_window(d: date, shift: str) -> tuple[datetime, datetime]:
@@ -33,9 +34,9 @@ def shift_of(at: datetime) -> tuple[date, str]:
 
 def unrostered_punches(punches, badges, buildings, coverage, period) -> list[tuple]:
     """Clock-ins by someone who was neither scheduled at that building and shift nor covering a posting there.
-    Returns (employee, building, date, shift, punch, reason)."""
+    Returns (employee, building, date, shift, punch, kind, reason); kind is not_employed or unscheduled."""
     site_building = {s: b.name for b in buildings.values() for s in b.ta_sites}
-    covering = {(c.covering.id, c.building, c.date, "DAY" if c.shift == "D" else "NIGHT")
+    covering = {(c.covering.id, c.building, c.date, DISPATCH_SHIFT[c.shift])
                 for c in coverage if c.filled and c.covering}
     seen, out = set(), []
     for p in sorted(punches, key=lambda p: p.at):
@@ -48,10 +49,12 @@ def unrostered_punches(punches, badges, buildings, coverage, period) -> list[tup
             continue
         seen.add((e.id, d, shift))
         if not e.employed_on(d):
-            out.append((e, b, d, shift, p, f"{e.id} {e.name} punched in at {b} ({p.ref}) but is not employed on {d}"))
+            out.append((e, b, d, shift, p, "not_employed",
+                        f"{e.id} {e.name} punched in at {b} ({p.ref}) but is not employed on {d}"))
         elif (e.id, b, d, shift) in covering:
             continue
         elif not (e.is_permanent and e.home_building(d) == b and e.hr.shift == shift and d.weekday() < 5):
-            out.append((e, b, d, shift, p, f"{e.id} {e.name} punched in at {b} ({p.ref}) on {d} {shift.lower()} "
-                                           "without being scheduled or covering"))
+            out.append((e, b, d, shift, p, "unscheduled",
+                        f"{e.id} {e.name} punched in at {b} ({p.ref}) on {d} {shift.lower()} "
+                        "without being scheduled or covering"))
     return out

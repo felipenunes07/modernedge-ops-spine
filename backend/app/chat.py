@@ -102,6 +102,7 @@ def run_sql(url: str, query: str) -> str:
     try:
         with psycopg.connect(url) as c:
             c.execute("SET TRANSACTION READ ONLY")
+            c.execute("SET LOCAL ROLE spine_reader")  # no server functions, no audit or review tables
             c.execute("SET LOCAL statement_timeout = '5s'")
             cur = c.execute(q)
             cols = [d.name for d in cur.description or []]

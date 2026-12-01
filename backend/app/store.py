@@ -16,7 +16,7 @@ from decimal import Decimal
 import psycopg
 from psycopg.types.json import Jsonb
 
-from .attendance import on_site
+from .attendance import DISPATCH_SHIFT, on_site
 from .kpis import weekdays
 
 SCHEMA = """
@@ -70,7 +70,14 @@ CREATE TABLE IF NOT EXISTS audit_log (id serial PRIMARY KEY, at timestamptz DEFA
 ALTER TABLE coverage ADD COLUMN IF NOT EXISTS backup_note text;
 ALTER TABLE ar_bucket ADD COLUMN IF NOT EXISTS refs jsonb;
 CREATE INDEX IF NOT EXISTS shift_roster_idx ON shift_roster (building, date, shift);
+DO $$ BEGIN
+  IF NOT EXISTS (SELECT FROM pg_roles WHERE rolname = 'spine_reader') THEN CREATE ROLE spine_reader NOLOGIN; END IF;
+END $$;
 """
+
+# what the chatbot's model-written SQL may read: the run's tables, nothing else
+READER_TABLES = ["source_record", "building", "client", "department", "employee", "absence", "coverage",
+                 "invoice_line", "gl_line", "ar_item", "kpi", "ar_bucket", "exception", "tie", "shift_roster"]
 
 DERIVED = ["source_record", "building", "client", "department", "employee", "absence", "coverage", "invoice_line", "gl_line", "ar_item",
            "kpi", "ar_bucket", "exception", "tie", "shift_roster"]
@@ -87,9 +94,22 @@ class Store:
         self.url = url
         with self.connect() as c:
             c.execute(SCHEMA)
+            c.execute("REVOKE ALL ON ALL TABLES IN SCHEMA public FROM spine_reader")
+            c.execute("GRANT USAGE ON SCHEMA public TO spine_reader")
+            c.execute("GRANT SELECT ON " + ", ".join(READER_TABLES) + " TO spine_reader")
+            c.execute("GRANT spine_reader TO CURRENT_USER")
 
     def connect(self):
         return psycopg.connect(self.url, autocommit=False)
+
+    def review_decisions(self) -> dict[tuple[str, str, str], dict]:
+        """The latest review decision per absence (source, source_ref, date), which every run re-applies."""
+        with self.connect() as c:
+            rows = c.execute("SELECT DISTINCT ON (source, source_ref, date) source, source_ref, date, action, code, note "
+                             "FROM review_action WHERE action IN ('approve', 'reject') "
+                             "ORDER BY source, source_ref, date, at DESC").fetchall()
+        return {(r[0], r[1], r[2].isoformat() if r[2] else ""): {"action": r[3], "code": r[4], "note": r[5]}
+                for r in rows}
 
     def audit(self, rec: dict) -> None:
         with self.connect() as c:
@@ -98,8 +118,8 @@ class Store:
     def save(self, r) -> None:
         with self.connect() as c, c.cursor() as cur:
             cur.execute("TRUNCATE " + ", ".join(DERIVED) + " RESTART IDENTITY")
-            cur.executemany("INSERT INTO source_record VALUES (%s, %s, %s) ON CONFLICT DO NOTHING",
-                            [(s, ref, Jsonb(_j(d))) for s, ref, d in source_records(r)])
+            cur.executemany("INSERT INTO source_record VALUES (%s, %s, %s)",
+                            [(s, ref, Jsonb(_j(d))) for s, ref, d in unique_keys(source_records(r))])
             self._entities(cur, r)
             self._results(cur, r)
             cur.executemany(
@@ -197,6 +217,8 @@ def kpi_refs(k) -> dict:
     return {
         "contracted_headcount": [{"source": "contract", "ref": k.building}],
         "active_headcount": as_refs(refs.get("active_headcount", []), "employee"),
+        "headcount_variance": [{"source": "contract", "ref": k.building}]
+        + as_refs(refs.get("active_headcount", []), "employee"),
         "scheduled_shifts": as_refs(refs.get("scheduled_shifts", []), "employee"),
         "callout_shifts": as_refs(refs.get("callout_shifts", [])),
         "callout_rate": as_refs(refs.get("callout_shifts", [])),
@@ -211,11 +233,21 @@ def kpi_refs(k) -> dict:
     }
 
 
+def unique_keys(records):
+    """Two records with the same (source, ref), e.g. two chat messages in the same second, both stay:
+    the second becomes ref#2, so nothing the run read is lost."""
+    seen: dict[tuple, int] = {}
+    for source, ref, data in records:
+        n = seen.get((source, ref), 0) + 1
+        seen[(source, ref)] = n
+        yield source, ref if n == 1 else f"{ref}#{n}", data
+
+
 def source_records(r):
     """(source, ref, data) for every input record, as it was read."""
-    snap = r.settings
+    s = r.settings
     for e in r.employees.values():
-        yield "employee", e.id, {**asdict(e.hr), "resolved_home_building": e.home_building(snap.period_end)}
+        yield "employee", e.id, {**asdict(e.hr), "resolved_home_building": e.home_building(s.period_end)}
     for p in r.punches:
         yield "punch", p.ref, asdict(p)
     for m in r.messages:
@@ -240,12 +272,12 @@ def source_records(r):
     for b in r.buildings.values():
         t = b.terms
         yield "contract", b.name, {**{k: v for k, v in asdict(t).items()},
-                                   "posts_on_period_end": t.posts_on(snap.period_end)}
-    for row in getattr(r, "budget", []):
+                                   "posts_on_period_end": t.posts_on(s.period_end)}
+    for row in r.budget:
         yield "labor_budget", row.ref, asdict(row)
-    for name, paf in getattr(r, "pafs", []):
+    for name, paf in r.pafs:
         yield "paf", name, paf.model_dump()
-    for code, site in getattr(r, "ta_site_codes", {}).items():
+    for code, site in r.ta_site_codes.items():
         yield "ta_site_code", code, {"site_code": code, "site_name": site}
     if r.snapshot:
         for e in r.snapshot.entities:
@@ -259,7 +291,7 @@ def source_records(r):
         for c in r.snapshot.payroll_codes:
             yield "payroll_code", c["code"], c
     from .contracts import pdf_text
-    for path in sorted((snap.data_dir / "contracts").glob("*.pdf")):
+    for path in sorted((s.data_dir / "contracts").glob("*.pdf")):
         yield "contract_document", path.name, {"file": path.name, "text": pdf_text(path)}
     for row in r.exceptions.rows:
         yield "exception", f"{row.source}|{row.record_ref}|{row.issue}"[:400], asdict(row)
@@ -278,14 +310,14 @@ def shift_roster(r):
     cov_by_key: dict[tuple, list] = {}
     for c in r.coverage:
         if c.building and c.status != "CANCELLED":
-            cov_by_key.setdefault((c.building, c.date, "DAY" if c.shift == "D" else "NIGHT"), []).append(c)
+            cov_by_key.setdefault((c.building, c.date, DISPATCH_SHIFT[c.shift]), []).append(c)
 
     def attendance(emp_id, b, d, shift):
         return on_site(punches_by_emp.get(emp_id, []), b.ta_sites, d, shift)
 
     unrostered: dict[tuple, list] = {}
-    for e, bname, d, shift, p, why in r.unrostered:
-        unrostered.setdefault((bname, d, shift), []).append((e, p, why))
+    for e, bname, d, shift, p, kind, _why in r.unrostered:
+        unrostered.setdefault((bname, d, shift), []).append((e, p, kind))
 
     for b in r.buildings.values():
         for d in weekdays(s.period_start, s.period_end):
@@ -318,11 +350,11 @@ def shift_roster(r):
                     yield (b.name, d, shift, contracted, e.id, e.name, "assigned", status,
                            pin.at if pin else None, pout.at if pout else None, None,
                            None if pin else "no clock-in and no call-out on record", None, refs)
-                for e, p, why in unrostered.get((b.name, d, shift), []):
+                for e, p, kind in unrostered.get((b.name, d, shift), []):
                     _, pout = attendance(e.id, b, d, shift)
                     yield (b.name, d, shift, contracted, e.id, e.name, "not rostered", "unexpected punch", p.at,
                            pout.at if pout else None, None,
-                           "punched in, but not employed on this date" if "not employed" in why
+                           "punched in, but not employed on this date" if kind == "not_employed"
                            else "punched in without being scheduled or covering",
                            None, [{"source": "employee", "ref": e.id}, {"source": "punch", "ref": p.ref}])
                 for c in cov_by_key.get((b.name, d, shift), []):

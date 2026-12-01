@@ -6,7 +6,7 @@ type Col = { key: keyof KpiFigures; label: string; fmt: (v: string | number) => 
 const COLS: Col[] = [
   { key: "contracted_headcount", label: "Contracted", fmt: String, hint: "Day + night posts on the last day, as amended" },
   { key: "active_headcount", label: "Active", fmt: String, hint: "Permanent employees whose home building it is" },
-  { key: "headcount_variance", label: "Variance", fmt: (v) => (Number(v) > 0 ? `+${v}` : String(v)), refKey: "active_headcount", hint: "Active minus contracted" },
+  { key: "headcount_variance", label: "Variance", fmt: (v) => (Number(v) > 0 ? `+${v}` : String(v)), hint: "Active minus contracted" },
   { key: "callout_rate", label: "Call-out rate", fmt: pct, hint: "Call-out shifts / scheduled shifts" },
   { key: "fill_rate", label: "Fill rate", fmt: pct, hint: "Filled / all non-cancelled dispatch postings" },
   { key: "overtime_hours", label: "OT hours", fmt: (v) => Number(v).toFixed(0), hint: "8 h per coverage shift filled on overtime" },

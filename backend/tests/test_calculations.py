@@ -112,3 +112,9 @@ def test_on_site_ignores_the_coverers_own_earlier_shift():
     punches.append(Punch("1", "x", "SITE", "OUT", datetime(2026, 10, 3, 0, 12), "", "c"))
     attach_punches([c], punches, {"1": emp}, {"B": b})
     assert c.on_site == (datetime(2026, 10, 2, 15, 47), datetime(2026, 10, 3, 0, 12))
+
+
+def test_duplicate_source_keys_are_all_kept():
+    from app.store import unique_keys
+    out = list(unique_keys([("chat", "t1", 1), ("chat", "t1", 2), ("chat", "t2", 3)]))
+    assert out == [("chat", "t1", 1), ("chat", "t1#2", 2), ("chat", "t2", 3)]
