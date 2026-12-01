@@ -40,6 +40,19 @@ def test_an_unreadable_schedule_b_is_read_by_the_model_and_reported():
     assert any("read by the model" in r.issue for r in log.rows)
 
 
+def test_a_model_read_billable_schedule_with_unknown_exhibit_flags_the_missing_note():
+    text = (HEAD + "SCHEDULE B Coverage labor Acme Tower has three day and seven night posts "
+            "billed at cost plus twelve percent. EXHIBIT C See the missing rider.")
+    reader = Reader(agreement=AgreementExtraction(buildings=[AgreementBuilding(
+        name="Acme Tower", day_posts=3, night_posts=7, fixed_monthly_fee=None, markup_percent=12,
+        coverage_billable=True)]))
+    log = ExceptionLog()
+    term, = parse_agreement(Path("x.pdf"), text, log, reader)
+    assert term.coverage_billable and term.backup_template is None
+    assert any(r.record_ref == "Acme Tower" and "Exhibit C" in r.issue
+               and "no backup notes" in r.action_taken for r in log.rows)
+
+
 def corlett():
     return [BuildingTerms("Corlett Building", "Corlett", "N", 3, 7, "COST_PLUS", None, Decimal("0.12"), True, "B", "MSA.pdf")]
 

@@ -301,7 +301,7 @@ def resolve_departments(buildings: dict[str, "Building"], gl_lines: list, roster
     return depts
 
 
-# below this the model is guessing at the form: a transfer or termination is not applied on a guess
+# Approved forms below this legibility must be re-read before changing the roster.
 LEGIBLE_ENOUGH = 0.5
 
 
@@ -338,13 +338,17 @@ def build_employees(roster: list[RosterRow], buildings: dict[str, Building],
             emp = cands[0] if len(cands) == 1 else None
             if emp is not None and paf.employee_id:
                 log.add(ref, emp.id, f"employee ID {paf.employee_id} on the form is not on the HR roster; matched on name",
-                        "form applied to the name match", 0.6)
+                        "employee matched by name; verify the ID", 0.6)
+        if approved and paf.legibility < LEGIBLE_ENOUGH:
+            employee_ref = emp.id if emp else paf.employee_id or paf.employee_name
+            log.add(ref, employee_ref, f"scan read with legibility {paf.legibility}, too low to act on",
+                    "form not applied; re-read the scan", paf.legibility)
+            continue
         if emp is None and paf.action == "NEW_HIRE" and approved and paf.employee_id:
             emp = _hire_from_paf(paf, ref, code_map, names)
             if emp:
                 emps[emp.id] = emp
                 log.add(ref, emp.id, "approved new hire not on the HR roster", "employee added from the form", 0.8)
-                continue
         if emp is None:
             log.add(ref, paf.employee_name, "PAF employee not found in HR roster", "form ignored", 0.3)
             continue
@@ -363,10 +367,6 @@ def build_employees(roster: list[RosterRow], buildings: dict[str, Building],
             continue
         if eff is None and paf.action in ("TRANSFER", "TERMINATION", "NEW_HIRE"):
             log.add(ref, emp.id, f"approved {paf.action} form: effective date missing", "form not applied", 0.3)
-            continue
-        if paf.legibility < LEGIBLE_ENOUGH:
-            log.add(ref, emp.id, f"scan read with legibility {paf.legibility}, too low to act on",
-                    "form not applied; re-read the scan", paf.legibility)
             continue
         if paf.legibility < 0.8:
             log.add(ref, emp.id, f"scan read with low legibility {paf.legibility}", "applied, please verify", paf.legibility)

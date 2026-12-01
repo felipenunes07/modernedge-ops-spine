@@ -122,9 +122,6 @@ def parse_agreement(path: Path, text: str, log: ExceptionLog, reader=None) -> li
     out = []
     for m in ROW.finditer(sched.group(1)):
         billable = m["coverage"].lower().startswith("billable")
-        if billable and template is None:
-            log.add(path.name, m["name"], "coverage is billable but Exhibit C template could not be determined",
-                    "no backup notes generated for this building", 0.5)
         out.append(BuildingTerms(
             name=m["name"].strip(),
             client=client.group(1).strip(),
@@ -141,6 +138,10 @@ def parse_agreement(path: Path, text: str, log: ExceptionLog, reader=None) -> li
     if not out and reader is not None and hasattr(reader, "agreement"):
         out = agreement_from_model(path, text, client.group(1).strip(),
                                    contractor.group(1).strip() if contractor else "", template, log, reader)
+    for building in out:
+        if building.coverage_billable and building.backup_template is None:
+            log.add(path.name, building.name, "coverage is billable but Exhibit C template could not be determined",
+                    "no backup notes generated for this building", 0.5)
     if not out:
         log.add(path.name, path.name, "Schedule B has no readable building rows", "agreement skipped", 0.0)
     return out
