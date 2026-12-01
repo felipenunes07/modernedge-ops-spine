@@ -158,6 +158,18 @@ PUNCH_COLUMNS = {
 }
 
 
+def _export_reference(texts: list[str]) -> datetime | None:
+    """The moment a yearless punch ('12/30 06:00') is read against: a week after the latest punch in the
+    export that carries its own year, so the year comes from the data and never from the machine clock."""
+    full = []
+    for t in texts:
+        a = parse_stamp(t.strip().replace("T", " "), datetime(2000, 1, 1)) if not _punch_aware(t) else None
+        b = parse_stamp(t.strip().replace("T", " "), datetime(2100, 1, 1)) if not _punch_aware(t) else None
+        if a is not None and a == b:
+            full.append(a)
+    return max(full) + timedelta(days=7) if full else None
+
+
 def read_punches(data_dir: Path) -> tuple[list[Punch], dict[str, str]]:
     ta = data_dir / "time_attendance"
     site_codes: dict[str, str] = {}
@@ -166,19 +178,22 @@ def read_punches(data_dir: Path) -> tuple[list[Punch], dict[str, str]]:
         with codes_file.open(encoding="utf-8-sig") as f:
             for r in csv.DictReader(f):
                 site_codes[r["SiteCode"].strip()] = r["SiteName"].strip()
-    punches = []
+    rows = []
     for path in sorted(ta.glob("*punch*.csv")):
         with path.open(encoding="utf-8-sig") as f:
             reader = csv.DictReader(f)
             cols = {k: next(c for c in names if c in reader.fieldnames) for k, names in PUNCH_COLUMNS.items()}
-            for i, r in enumerate(reader, start=2):
+            rows += [(path, i, r, cols) for i, r in enumerate(reader, start=2)]
+    reference = _export_reference([r[cols["at"]] for _, _, r, cols in rows])
+    punches = []
+    for path, i, r, cols in rows:
                 site = r[cols["site"]].strip()
                 punches.append(Punch(
                     badge=_badge(r[cols["badge"]]),
                     name=r[cols["name"]].strip(),
                     site_text=site_codes.get(site, site),
                     kind=_punch_kind(r[cols["kind"]]),
-                    at=_punch_time(r[cols["at"]]),
+                    at=_punch_time(r[cols["at"]], reference),
                     device=r[cols["device"]].strip(),
                     ref=f"{path.name}:{i}",
                     aware=_punch_aware(r[cols["at"]]),

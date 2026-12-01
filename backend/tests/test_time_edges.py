@@ -249,3 +249,16 @@ def test_offset_punches_take_their_buildings_time_zone():
           Punch("1", "x", "LAKE", "IN", datetime(2026, 10, 1, 6, 50), "", "c", None)]  # local, no offset: kept
     localize_punches(ps, {"Lakeside": chicago, "Halcyon Tower": ny})
     assert [p.at for p in ps] == [datetime(2026, 10, 19, 7, 0), datetime(2026, 10, 19, 8, 0), datetime(2026, 10, 1, 6, 50)]
+
+
+def test_a_punch_without_a_year_takes_it_from_the_export_not_from_the_machine_clock(tmp_path):
+    """Read on 2026-11-30 or a year later, '12/30 06:00' next to '2026-12-29 22:00' is 2026-12-30."""
+    from app.sources import read_punches
+    ta = tmp_path / "time_attendance"
+    ta.mkdir()
+    (ta / "punches.csv").write_text(
+        "badge_no,employee_name,site,punch_type,punch_time,device_id\n"
+        "1,A B,S,IN,2026-12-29 22:00,D\n"
+        "1,A B,S,OUT,12/30 06:00,D\n", encoding="utf-8")
+    punches, _ = read_punches(tmp_path)
+    assert [p.at for p in punches] == [datetime(2026, 12, 29, 22, 0), datetime(2026, 12, 30, 6, 0)]
