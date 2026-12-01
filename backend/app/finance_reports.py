@@ -172,9 +172,9 @@ def parse_gl_labor(entity: str, text: str) -> GlReport:
     lines, dept_totals, entity_total = [], {}, None
     for raw in text.splitlines():
         if m := GL_ROW.match(raw):
-            lines.append(GlLine(entity, m["dept"], m["acct"], m["name"].strip(), us_date(m["wk"]), money(m["amt"])))
+            lines.append(GlLine(entity, m["dept"].lstrip("0") or m["dept"], m["acct"], m["name"].strip(), us_date(m["wk"]), money(m["amt"])))
         elif m := GL_DEPT_TOTAL.match(raw):
-            dept_totals[m["dept"]] = money(m["amt"])
+            dept_totals[m["dept"].lstrip("0") or m["dept"]] = money(m["amt"])
         elif m := GL_ENTITY_TOTAL.match(raw):
             entity_total = money(m["amt"])
     return GlReport(lines, dept_totals, entity_total)

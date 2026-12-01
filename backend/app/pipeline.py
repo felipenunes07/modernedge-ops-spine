@@ -328,7 +328,10 @@ def check_budget(budget, emps, buildings, wages, xlog) -> None:
                      f"budget lists {e.name} as {row.status} at {row.building_text}; HR says {e.hr.employment_type}",
                      "HR roster used", 0.9)
         expected = wages.base_rate(e.hr.job_class, e.hr.union_member, e.hr.employment_type)
-        if row.rate != expected:
+        if expected is None:
+            xlog.add("hr_roster.csv", e.hr.ref, f"no wage rate for classification '{e.hr.job_class}'",
+                     "costing for this employee not computed", 0.0)
+        elif row.rate != expected:
             stale.append(row.ref.split(":")[-1])
     if stale:
         xlog.add("labor_budget", f"rows {', '.join(stale)}",

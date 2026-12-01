@@ -64,6 +64,8 @@ def resolve_day(r: DayReference, base: date) -> date | None:
         return base
     if r.kind == "TOMORROW":
         return base + timedelta(days=1)
+    if r.kind == "YESTERDAY":
+        return base - timedelta(days=1)
     if r.kind == "WEEKDAY" and r.weekday:
         ahead = (WEEKDAYS.index(r.weekday) - base.weekday()) % 7 or 7  # "on Monday" said on a Monday is next week
         return base + timedelta(days=ahead)

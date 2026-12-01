@@ -61,7 +61,7 @@ def tie_outs(r) -> list[Tie]:
                 continue
             for d in weekdays(s.period_start, s.period_end):
                 if e.employed_on(d) and e.home_building(d) == b.name:
-                    expected += 8 * r.wages.base_rate(e.hr.job_class, e.hr.union_member, e.hr.employment_type)
+                    expected += 8 * (r.wages.base_rate(e.hr.job_class, e.hr.union_member, e.hr.employment_type, d) or 0)
                     if e.id not in staff:
                         staff.append(e.id)
         ties.append(Tie("labor vs workforce", b.name, "GL straight time + paid leave", sum(g.amount for g in lines),

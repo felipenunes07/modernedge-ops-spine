@@ -58,9 +58,10 @@ AbsenceType = Literal["SICK", "CLINIC", "BEREAVEMENT", "JURY", "FAMILY_EMERGENCY
 
 
 class DayReference(BaseModel):
-    kind: Literal["TODAY", "TOMORROW", "WEEKDAY", "DATE"] = Field(
-        description="TODAY for today/tonight/this morning; TOMORROW for tomorrow; WEEKDAY for a named "
-                    "weekday ('on Monday', 'Friday'); DATE for an explicit calendar date")
+    kind: Literal["TODAY", "TOMORROW", "YESTERDAY", "WEEKDAY", "DATE"] = Field(
+        description="TODAY for today/tonight/this morning; TOMORROW for tomorrow; YESTERDAY for yesterday or "
+                    "last night; WEEKDAY for a named weekday ('on Monday', 'Friday'); DATE for an explicit "
+                    "calendar date")
     weekday: Literal["MON", "TUE", "WED", "THU", "FRI", "SAT", "SUN"] | None
     date: str | None = Field(description="YYYY-MM-DD, only when kind is DATE")
     words: str = Field(description="The words in the message that refer to this day, verbatim")

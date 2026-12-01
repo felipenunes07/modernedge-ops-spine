@@ -151,7 +151,7 @@ def resolve_buildings(terms: list[BuildingTerms], roster: list[RosterRow], budge
     for s in finance_sites:
         b, conf = match_building(s.get("description") or s["site_name"], names)
         if b:
-            dept_votes[b][s["department"]] += 5 * conf
+            dept_votes[b][str(s["department"]).strip().lstrip("0") or str(s["department"])] += 5 * conf
             buildings[b].finance_sites.add(s["site_name"])
         elif s.get("description"):
             log.add("finance/sites", s["site_name"], "finance site matches no building in any agreement",

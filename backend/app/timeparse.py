@@ -1,0 +1,82 @@
+"""One parser for every date and time the client files carry.
+
+Spreadsheet cells arrive as time/datetime objects, Excel serial numbers, day fractions or typed text;
+chat exports put a narrow no-break space before AM/PM; voicemail stamps may lack a year or seconds.
+Every reader goes through here so a new format is fixed once.
+"""
+
+import re
+from datetime import date, datetime, time, timedelta
+
+EXCEL_EPOCH = date(1899, 12, 30)
+_SPACES = re.compile(r"[\s   ]+")
+_TIME_FORMATS = ("%I:%M:%S %p", "%I:%M %p", "%I:%M:%S%p", "%I:%M%p", "%H:%M:%S", "%H:%M")
+_DATE_FORMATS = ("%m/%d/%Y", "%m/%d/%y", "%Y-%m-%d", "%d-%b-%y", "%d-%b-%Y", "%m-%d-%Y", "%Y/%m/%d")
+
+
+def clean(text: str) -> str:
+    t = _SPACES.sub(" ", str(text)).strip()
+    return re.sub(r"\b([AaPp])\.?\s*[Mm]\.?", lambda m: f" {m.group(1).upper()}M", t).replace("  ", " ").strip()
+
+
+def parse_time_of_day(value) -> time:
+    if isinstance(value, datetime):
+        return value.time()
+    if isinstance(value, time):
+        return value
+    if isinstance(value, (int, float)) and not isinstance(value, bool) and 0 <= value < 1:
+        seconds = round(value * 86400)
+        return (datetime.min + timedelta(seconds=seconds)).time()
+    t = clean(value).upper()
+    for fmt in _TIME_FORMATS:
+        try:
+            return datetime.strptime(t, fmt).time()
+        except ValueError:
+            continue
+    raise ValueError(f"unrecognised time {value!r}")
+
+
+def parse_date(value) -> date | None:
+    if value is None or (isinstance(value, str) and not value.strip()):
+        return None
+    if isinstance(value, datetime):
+        return value.date()
+    if isinstance(value, date):
+        return value
+    if isinstance(value, (int, float)) and not isinstance(value, bool) and value > 59:
+        return EXCEL_EPOCH + timedelta(days=int(value))
+    t = clean(value)
+    for fmt in _DATE_FORMATS:
+        try:
+            return datetime.strptime(t.title() if "-" in t and t[2:3] == "-" and t[3:4].isalpha() else t, fmt).date()
+        except ValueError:
+            continue
+    raise ValueError(f"unrecognised date {value!r}")
+
+
+_STAMP = re.compile(r"^(?P<d>\d{1,4}[/-]\d{1,2}(?:[/-]\d{2,4})?)[ T,]+(?P<t>\d{1,2}:\d{2}(?::\d{2})?(?: ?[AP]M)?)$")
+
+
+def parse_stamp(value, reference: datetime) -> datetime | None:
+    """A date and time, possibly without a year ('10/05 22:00'). A missing year is the one that puts the
+    stamp closest before the reference moment (a voicemail is transcribed after it was left)."""
+    if value is None or (isinstance(value, str) and not value.strip()):
+        return None
+    if isinstance(value, datetime):
+        return value
+    m = _STAMP.match(clean(value).upper())
+    if not m:
+        return None
+    d_text, t_part = m["d"], parse_time_of_day(m["t"])
+    parts = re.split(r"[/-]", d_text)
+    if len(parts) == 2:
+        month, day = int(parts[0]), int(parts[1])
+        for year in (reference.year, reference.year - 1):
+            try:
+                stamp = datetime.combine(date(year, month, day), t_part)
+            except ValueError:
+                continue
+            if stamp <= reference + timedelta(days=1):  # minutes of phone-clock skew are not a year
+                return stamp
+        return None
+    return datetime.combine(parse_date(d_text), t_part)

@@ -155,6 +155,10 @@ def compute_kpis(buildings: dict[str, Building], emps: dict[str, Employee], even
 
     names = list(buildings)
     for l in invoice_lines:
+        if not l.service_period:
+            log.add(f"{l.entity}/INV_REG", l.ref, "invoice line has no service period",
+                    "excluded from revenue; confirm which month it belongs to", 0.3)
+            continue
         if l.service_period != period_label:
             continue
         b = match_building(l.site, names)[0]

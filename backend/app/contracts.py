@@ -6,7 +6,7 @@ extracted text. Anything the parser cannot read becomes an exception instead of 
 
 import re
 from dataclasses import dataclass, field
-from datetime import date, datetime
+from datetime import date, datetime, timedelta
 from decimal import Decimal
 from pathlib import Path
 
@@ -186,26 +186,41 @@ class WageSchedule:
     nonunion_burden: Decimal
     floater_min_class: str = "Cleaner"
     source: str = ""
+    # effective date (first day of the first full payroll week) -> CBA rates; union_rates is the period's set
+    union_rates_by_effective: dict[date, dict[str, Decimal]] = field(default_factory=dict)
 
-    def base_rate(self, job_class: str, union: bool, employment_type: str) -> Decimal:
-        if union and employment_type != "TEMP":
-            return self.union_rates[job_class]
-        return self.nonunion_rates[job_class]
+    def base_rate(self, job_class: str, union: bool, employment_type: str, on: date | None = None) -> Decimal | None:
+        """None when the schedule has no rate for the classification: the caller reports it, never guesses."""
+        if not (union and employment_type != "TEMP"):
+            return self.nonunion_rates.get(job_class)
+        if on is not None and self.union_rates_by_effective:
+            in_force = [eff for eff in self.union_rates_by_effective if eff <= on]
+            if in_force:
+                return self.union_rates_by_effective[max(in_force)].get(job_class)
+        return self.union_rates.get(job_class)
 
     def burden(self, union: bool, employment_type: str) -> Decimal:
         return self.union_burden if union and employment_type != "TEMP" else self.nonunion_burden
 
 
+def first_full_week_on_or_after(d: date) -> date:
+    """CBA Appendix A: rates take effect on the first day of the first full payroll week on or after the date.
+    Payroll weeks run Monday to Sunday (the GL's weeks end on Sundays)."""
+    return d + timedelta(days=(7 - d.weekday()) % 7)
+
+
 def parse_wage_schedule(path: Path, text: str, year: int) -> WageSchedule:
     flat = _flat(text)
     header = re.search(r"Classification((?: Effective \d{2}/\d{2}/\d{4})+)", flat)
-    years = [int(y) for y in re.findall(r"\d{2}/\d{2}/(\d{4})", header.group(1))]
-    col = years.index(year)
-    union_rates = {}
-    for m in re.finditer(r"(Cleaner|Porter|Handyperson|Supervisor)((?: \$[\d.]+){%d})" % len(years), flat):
-        if m.group(1) in union_rates:
-            continue
-        union_rates[m.group(1)] = Decimal(re.findall(r"\$([\d.]+)", m.group(2))[col])
+    effective = [datetime.strptime(d, "%m/%d/%Y").date() for d in re.findall(r"(\d{2}/\d{2}/\d{4})", header.group(1))]
+    by_effective: dict[date, dict[str, Decimal]] = {first_full_week_on_or_after(e): {} for e in effective}
+    for m in re.finditer(r"([A-Z][a-z]+)((?: \$[\d.]+){%d})" % len(effective), flat):
+        rates = re.findall(r"\$([\d.]+)", m.group(2))
+        for e, rate in zip(effective, rates):
+            by_effective[first_full_week_on_or_after(e)].setdefault(m.group(1), Decimal(rate))
+    years = [e.year for e in effective]
+    col = years.index(year) if year in years else len(years) - 1
+    union_rates = by_effective[first_full_week_on_or_after(effective[col])]
     card = flat[flat.find("RATE CARD"):]
     nonunion_rates = {m.group(1): Decimal(m.group(2))
                       for m in re.finditer(r"(Cleaner|Porter|Handyperson|Supervisor) \$([\d.]+)", card)}
@@ -216,6 +231,7 @@ def parse_wage_schedule(path: Path, text: str, year: int) -> WageSchedule:
         union_burden=Decimal(burden.group(1)) / 100,
         nonunion_burden=Decimal(burden.group(2)) / 100,
         source=path.name,
+        union_rates_by_effective=by_effective,
     )
 
 

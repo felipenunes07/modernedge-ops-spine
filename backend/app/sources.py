@@ -10,18 +10,16 @@ from zoneinfo import ZoneInfo
 
 import openpyxl
 
+from .timeparse import clean, parse_date as _parse_date, parse_stamp, parse_time_of_day
+
 LOCAL_TZ = ZoneInfo("America/New_York")
 
 
-def parse_date(text: str | None) -> date | None:
-    text = (text or "").strip()
-    for fmt in ("%Y-%m-%d", "%m/%d/%Y", "%m/%d/%y"):
-        try:
-            return datetime.strptime(text, fmt).date()
-        except ValueError:
-            continue
-    return None
-
+def parse_date(text) -> date | None:
+    try:
+        return _parse_date(text)
+    except ValueError:
+        return None
 
 @dataclass
 class RosterRow:
@@ -49,31 +47,58 @@ class RosterRow:
         return f"{self.first_name.title()} {self.last_name.title()}"
 
 
+TRUE_WORDS = {"Y", "YES", "TRUE", "T", "1", "X"}
+EMPLOYMENT_TYPES = {"PERMANENT": "PERMANENT", "PERM": "PERMANENT", "FULL-TIME": "PERMANENT", "FULL TIME": "PERMANENT",
+                    "FLOATER": "FLOATER", "FLOAT": "FLOATER", "FLOATING": "FLOATER",
+                    "TEMP": "TEMP", "TEMPORARY": "TEMP", "AGENCY": "TEMP"}
+SHIFTS = {"DAY": "DAY", "D": "DAY", "NIGHT": "NIGHT", "N": "NIGHT", "FLEX": "FLEX", "FLOAT": "FLEX"}
+
+
+def flag(text: str | None) -> bool:
+    return (text or "").strip().upper() in TRUE_WORDS
+
+
+def norm_dept(text: str | None) -> str:
+    t = (text or "").strip()
+    return t.lstrip("0") or t if t.isdigit() else t
+
+
+def _int(text: str | None) -> int:
+    try:
+        return int(float((text or "0").strip() or 0))
+    except ValueError:
+        return 0
+
+
 def read_roster(data_dir: Path) -> list[RosterRow]:
     path = data_dir / "hr" / "hr_roster.csv"
     out = []
     with path.open(encoding="utf-8-sig") as f:
-        for i, r in enumerate(csv.DictReader(f), start=2):
+        reader = csv.DictReader(f)
+        reader.fieldnames = [h.strip().lower() for h in reader.fieldnames]
+        for i, raw in enumerate(reader, start=2):
+            r = {k: (v or "").strip() for k, v in raw.items() if k}
             sick_col = next((k for k in r if k.startswith("sick_days_remaining")), None)
             clinic_col = next((k for k in r if k.startswith("clinic_day_used")), None)
+            etype = r["employment_type"].upper()
             out.append(RosterRow(
-                employee_id=r["employee_id"].strip(),
-                last_name=r["last_name"].strip(),
-                first_name=r["first_name"].strip(),
-                middle_initial=(r.get("middle_initial") or "").strip(),
-                job_class=r["job_class"].strip().title(),
-                union_member=r["union_member"].strip().upper() == "Y",
-                local_member_no=(r.get("local_member_no") or "").strip(),
-                home_location=r["home_location"].strip().upper(),
-                department=r["department"].strip(),
-                shift=r["shift"].strip().upper(),
-                employment_type=r["employment_type"].strip().upper(),
+                employee_id=r["employee_id"].upper(),
+                last_name=r["last_name"],
+                first_name=r["first_name"],
+                middle_initial=r.get("middle_initial", ""),
+                job_class=r["job_class"].title(),
+                union_member=flag(r["union_member"]),
+                local_member_no=r.get("local_member_no", ""),
+                home_location=r["home_location"].upper(),
+                department=norm_dept(r["department"]),
+                shift=SHIFTS.get(r["shift"].upper(), r["shift"].upper()),
+                employment_type=EMPLOYMENT_TYPES.get(etype, etype),
                 hire_date=parse_date(r["hire_date"]),
-                status=r["status"].strip().upper(),
+                status=r["status"].upper(),
                 termination_date=parse_date(r.get("termination_date")),
-                sick_days_remaining=int(r[sick_col] or 0) if sick_col else 0,
-                clinic_day_used=(r[clinic_col] or "").strip().upper() == "Y" if clinic_col else False,
-                primary_language=(r.get("primary_language") or "").strip(),
+                sick_days_remaining=_int(r[sick_col]) if sick_col else 0,
+                clinic_day_used=flag(r[clinic_col]) if clinic_col else False,
+                primary_language=r.get("primary_language", ""),
                 ref=f"hr_roster.csv:{i}",
             ))
     return out
@@ -108,12 +133,10 @@ def _punch_time(text: str) -> datetime:
     t = text.strip()
     if re.search(r"[+-]\d{2}:?\d{2}$|Z$", t):
         return datetime.fromisoformat(t.replace("Z", "+00:00")).astimezone(LOCAL_TZ).replace(tzinfo=None)
-    for fmt in ("%m/%d/%Y %H:%M", "%m/%d/%Y %H:%M:%S", "%Y-%m-%dT%H:%M:%S", "%Y-%m-%d %H:%M:%S", "%Y-%m-%dT%H:%M"):
-        try:
-            return datetime.strptime(t, fmt)
-        except ValueError:
-            continue
-    raise ValueError(f"unrecognised punch time {text!r}")
+    stamp = parse_stamp(t.replace("T", " "), datetime.max)
+    if stamp is None:
+        raise ValueError(f"unrecognised punch time {text!r}")
+    return stamp
 
 
 # both export layouts, keyed by our field name
@@ -171,44 +194,16 @@ class CalloutLogRow:
 
 
 def _vm_time(text, logged_at: datetime) -> datetime | None:
-    """'10/05 22:00' has no year: it is the latest such moment not after the log entry."""
-    if text is None or str(text).strip() == "":
-        return None
-    if isinstance(text, datetime):
-        return text
-    m = re.match(r"(\d{1,2})/(\d{1,2})(?:/(\d{2,4}))?\s+(\d{1,2}):(\d{2})", str(text).strip())
-    if not m:
-        return None
-    year = int(m[3]) if m[3] else logged_at.year
-    if year < 100:
-        year += 2000
-    vm = datetime(year, int(m[1]), int(m[2]), int(m[4]), int(m[5]))
-    if not m[3] and vm > logged_at + timedelta(days=1):  # "12/31" read in January; minutes of clock skew are not a year
-        vm = vm.replace(year=year - 1)
-    return vm
-
+    return parse_stamp(text, logged_at)
 
 def _cell_date(v) -> date:
-    if isinstance(v, datetime):
-        return v.date()
-    if isinstance(v, date):
-        return v
-    return datetime.strptime(str(v).strip(), "%m/%d/%Y").date()
-
+    d = _parse_date(v)
+    if d is None:
+        raise ValueError("empty date cell")
+    return d
 
 def _cell_time(v):
-    if isinstance(v, datetime):
-        return v.time()
-    if hasattr(v, "hour"):
-        return v
-    t = str(v).strip().upper()
-    for fmt in ("%I:%M %p", "%H:%M", "%I:%M%p", "%H:%M:%S"):
-        try:
-            return datetime.strptime(t, fmt).time()
-        except ValueError:
-            continue
-    raise ValueError(f"unrecognised time {v!r}")
-
+    return parse_time_of_day(v)
 
 def read_callout_log(data_dir: Path) -> list[CalloutLogRow]:
     path = next((data_dir / "callouts").glob("*.xlsx"))
@@ -256,20 +251,13 @@ def read_chat(data_dir: Path) -> list[ChatMessage]:
     path = next((data_dir / "callouts").glob("*.txt"))
     out: list[ChatMessage] = []
     for n, line in enumerate(path.read_text(encoding="utf-8-sig").splitlines(), start=1):
-        line = line.replace("‎", "").strip()
+        line = clean(line.replace("‎", "").replace("‏", ""))
         m = CHAT_LINE.match(line)
         if not m:
             if out and line:  # continuation of a multi-line message
                 out[-1].text += "\n" + line
             continue
-        d = m["d"]
-        fmt_d = "%m/%d/%y" if len(d.split("/")[-1]) == 2 else "%m/%d/%Y"
-        t = m["t"].upper().replace(" ", "").replace(".", "")
-        twelve = t.endswith(("AM", "PM"))
-        fmt_t = ("%I:%M:%S" if t.count(":") == 2 else "%I:%M") + ("%p" if twelve else "")
-        if not twelve:
-            fmt_t = fmt_t.replace("%I", "%H")
-        at = datetime.strptime(f"{d} {t}", f"{fmt_d} {fmt_t}")
+        at = datetime.combine(_parse_date(m["d"]), parse_time_of_day(m["t"]))
         rest = m["rest"]
         author, sep, text = rest.partition(": ")
         if not sep:  # system line ("Messages and calls are end-to-end encrypted.")

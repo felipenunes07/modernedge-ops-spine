@@ -21,8 +21,8 @@ def cents(x: Decimal) -> Decimal:
     return x.quantize(CENT, rounding=ROUND_HALF_UP)
 
 
-def base_rate(e: Employee, wages: WageSchedule) -> Decimal:
-    return wages.base_rate(e.hr.job_class, e.hr.union_member, e.hr.employment_type)
+def base_rate(e: Employee, wages: WageSchedule, on: date | None = None) -> Decimal:
+    return wages.base_rate(e.hr.job_class, e.hr.union_member, e.hr.employment_type, on)
 
 
 def billable_amount(rate: Decimal, overtime: bool, burden: Decimal, markup: Decimal) -> Decimal:
@@ -72,7 +72,7 @@ class Coverage:
 
 def final_assignment(events: list[dict]) -> tuple[str | None, str | None]:
     worker, fill = None, None
-    for ev in events:
+    for ev in sorted(events, key=lambda e: e.get("at") or ""):
         if ev["type"] == "ASSIGNED":
             worker, fill = ev.get("worker_id"), ev.get("fill_type")
         elif ev["type"] in ("UNASSIGNED", "CANCELLED", "EXPIRED"):
@@ -115,7 +115,12 @@ def build_coverage(postings: list[dict], site_building: dict[str, str], building
         c = Coverage(p, b, d, p.get("shift", "D"), p.get("reason", ""), status, p.get("absent_employee_text", ""),
                      absent, worker, fill, covering)
         if covering and c.filled:
-            c.base_rate = base_rate(covering, wages)
+            c.base_rate = base_rate(covering, wages, d)
+            if c.base_rate is None:
+                log.add("dispatch/postings", c.id, f"no wage rate for {covering.id}'s classification "
+                        f"'{covering.hr.job_class}'", "overtime and billable amount not computed", 0.0)
+                out.append(c)
+                continue
             c.burden = wages.burden(covering.hr.union_member, covering.hr.employment_type)
             if c.overtime:
                 c.overtime_dollars = cents(HOURS * c.base_rate * OT_MULTIPLIER)
