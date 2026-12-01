@@ -38,7 +38,7 @@ function BuildingDirectory({ rows, current, select, onOpen }: { rows: KpiRow[]; 
   return <section className="ops-panel directory"><h2>Building directory</h2>
     <table><thead><tr><th>Building</th><th>Roster</th><th>Unbilled</th></tr></thead>
       <tbody>{rows.map(r => <tr key={r.building} className={r.building === current ? "selected" : ""}>
-        <td><button aria-pressed={r.building === current} onClick={() => select(r.building)}>{r.building}</button></td>
+        <td><button translate="no" aria-pressed={r.building === current} onClick={() => select(r.building)}>{r.building}</button></td>
         <td><button className={r.figures.headcount_variance < 0 ? "deficit" : ""} aria-label={`${r.building} staffing records`} onClick={() => onOpen(`${r.building} · staffing`, r.refs.headcount_variance ?? [])}>{r.figures.active_headcount} / {r.figures.contracted_headcount}</button></td>
         <td><button aria-label={`${r.building} unbilled coverage records`} onClick={() => onOpen(`${r.building} · unbilled coverage`, r.refs.unbilled_coverage_dollars ?? [])}>{money(r.figures.unbilled_coverage_dollars)}</button></td>
       </tr>)}</tbody>
@@ -102,10 +102,12 @@ export function Buildings({ selected, select, onOpen, onJourney }: { selected: s
   const [shift, setShift] = useState<"DAY" | "NIGHT">("NIGHT");
   const [view, setView] = useState<ShiftView | null>(null);
   const [err, setErr] = useState<string | null>(null);
-  const building = kpis.data?.buildings.find(b => b.building === selected)?.building ?? kpis.data?.buildings[0]?.building ?? null;
+  const building = selected ?? kpis.data?.buildings[0]?.building ?? null;
+
+  const validBuilding = Boolean(kpis.data?.buildings.some(b => b.building === building));
 
   useEffect(() => {
-    if (!building) return;
+    if (!building || !validBuilding) return;
     let current = true;
     jump.current = false;
     setErr(null); setDay(""); setView(null); setDays([]);
@@ -116,14 +118,14 @@ export function Buildings({ selected, select, onOpen, onJourney }: { selected: s
       if (worst) { setDay(worst.date); setShift(worst.shift as "DAY" | "NIGHT"); }
     }, (e) => { if (current) setErr(String(e)); });
     return () => { current = false; };
-  }, [building]);
+  }, [building, validBuilding]);
   useEffect(() => {
-    if (!building || !day) return;
+    if (!building || !day || daysLoaded !== building) return;
     let current = true;
     setView(null); setErr(null);
     api.shift(building, day, shift).then(result => { if (current) setView(result); }, e => { if (current) setErr(String(e)); });
     return () => { current = false; };
-  }, [building, day, shift]);
+  }, [building, day, shift, daysLoaded]);
 
   useEffect(() => {
     if (jump.current && view?.building === building && view.date === day && view.shift === shift) {
@@ -142,17 +144,22 @@ export function Buildings({ selected, select, onOpen, onJourney }: { selected: s
   return (
     <Loadable state={kpis} what="buildings">
       {(d) => {
-        const k = d.buildings.find((b) => b.building === building) ?? d.buildings[0];
-        if (!k) return <Card><p className="empty">No buildings in this service period.</p></Card>;
+        const k = d.buildings.find(b => b.building === building);
+        if (!d.buildings.length) return <Card><p className="empty">No buildings in this service period.</p></Card>;
+        const picker = <label className="site-select">Building<select value={k?.building ?? ""} onChange={e => select(e.target.value)}>
+          {!k && <option value="" disabled>Select a building</option>}
+          {d.buildings.map(b => <option key={b.building} value={b.building} translate="no">{b.building}</option>)}
+        </select></label>;
+        if (!k) return <Card title="Building not found" sub="Choose a building from this service period.">{picker}</Card>;
         return (
           <div className="ops-workspace">
             <header className="site-header">
-              <div><div className="site-client">{k.client}</div><h1>{k.building}</h1>
+              <div><div className="site-client">{k.client}</div><h1 translate="no">{k.building}</h1>
                 <p>{k.pricing === "COST_PLUS" ? "Cost-plus agreement" : "Fixed monthly fee"}<span>·</span>
                   <button onClick={() => onOpen(`${k.building} · contracted posts`, k.refs.contracted_headcount ?? [])}>{k.figures.contracted_headcount} contracted posts <Icon name="link" size={12}/></button>
                 </p>
               </div>
-              <label className="site-select">Building<select value={k.building} onChange={e => select(e.target.value)}>{d.buildings.map(b => <option key={b.building}>{b.building}</option>)}</select></label>
+              {picker}
             </header>
             <div className="operations-grid">
               <div className="ops-column">
