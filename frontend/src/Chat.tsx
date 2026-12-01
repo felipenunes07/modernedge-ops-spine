@@ -1,22 +1,27 @@
-import { useState } from "react";
-import { api, ChatAnswer, Ref } from "./api";
+import { useEffect, useRef, useState } from "react";
+import { api, ChatAnswer } from "./api";
+import { Badge, Icon, OpenRefs, PageHead } from "./ui";
 
 type Turn = { q: string; a?: ChatAnswer; error?: string };
 
-const EXAMPLES = [
-  "Which building has the highest call-out rate, and how many call-outs drove it?",
-  "Who covered Andre Hayes's shift on October 9, and was it billed?",
-  "Which coverage shifts at cost-plus buildings were never invoiced?",
-  "What will the weather be at Halcyon Tower tomorrow?",
+const EXAMPLES: [string, string][] = [
+  ["overview", "Which building has the highest call-out rate, and how many call-outs drove it?"],
+  ["payroll", "Who covered Andre Hayes's shift on October 9, and was it billed?"],
+  ["billing", "Which coverage shifts at cost-plus buildings were never invoiced?"],
+  ["building", "Which buildings are below their contracted headcount, and by how much?"],
+  ["doc", "How much is overdue in receivables, and which invoices are oldest?"],
+  ["info", "What will the weather be at Halcyon Tower tomorrow?"],
 ];
 
-export function Chat({ onOpen }: { onOpen: (title: string, refs: Ref[]) => void }) {
+export function Chat({ onOpen }: { onOpen: OpenRefs }) {
   const [turns, setTurns] = useState<Turn[]>([]);
   const [q, setQ] = useState("");
   const [busy, setBusy] = useState(false);
+  const end = useRef<HTMLDivElement>(null);
+  useEffect(() => { end.current?.scrollIntoView({ behavior: "smooth", block: "end" }); }, [turns]);
 
   const ask = async (question: string) => {
-    if (!question.trim()) return;
+    if (!question.trim() || busy) return;
     setBusy(true);
     setQ("");
     setTurns((t) => [...t, { q: question }]);
@@ -31,43 +36,51 @@ export function Chat({ onOpen }: { onOpen: (title: string, refs: Ref[]) => void 
   };
 
   return (
-    <div className="stack chat">
-      <section className="card">
-        <div className="card-head">
-          <h2>Ask the data</h2>
-          <span className="muted">Answers come only from this run's records, with the records cited. If the data cannot answer, it says so.</span>
+    <div className="stack" style={{ maxWidth: 980 }}>
+      <PageHead eyebrow="Grounded answers" title="Ask the data">
+        Answers come only from this run's records, through read-only queries, and cite the records they rest on.
+        A citation that does not exist is dropped, and when the data cannot answer, the answer says so.
+      </PageHead>
+      {turns.length === 0 && (
+        <div className="suggest-grid">
+          {EXAMPLES.map(([icon, e]) => (
+            <button key={e} className="suggest" onClick={() => ask(e)} disabled={busy}><span className="muted"><Icon name={icon} /></span>{e}</button>
+          ))}
         </div>
-        <div className="examples">{EXAMPLES.map((e) => <button key={e} className="chip" onClick={() => ask(e)} disabled={busy}>{e}</button>)}</div>
-      </section>
-      {turns.map((t, i) => (
-        <section key={i} className="card">
-          <p className="question">{t.q}</p>
-          {!t.a && !t.error && <p className="muted">Looking it up…</p>}
-          {t.error && <p className="bad">{t.error}</p>}
-          {t.a && (
-            <>
-              <p className={t.a.answerable ? "" : "warn-text"}>{t.a.answer}</p>
-              {t.a.citations.length > 0 && (
-                <div className="cites">
-                  <button className="link" onClick={() => onOpen(t.q, t.a!.citations)}>Open the {t.a.citations.length} cited record{t.a.citations.length === 1 ? "" : "s"}</button>
-                  <span className="muted small"> {t.a.citations.slice(0, 6).map((c) => `${c.source}/${c.ref}`).join(", ")}{t.a.citations.length > 6 ? "…" : ""}</span>
-                </div>
+      )}
+      <div className="chat-log">
+        {turns.map((t, i) => (
+          <div key={i} className="stack" style={{ gap: 10 }}>
+            <div className="bubble-q">{t.q}</div>
+            <div className="bubble-a">
+              {!t.a && !t.error && <div className="muted small"><span className="skeleton" style={{ display: "inline-block", width: 180, height: 12 }} /> Querying the records…</div>}
+              {t.error && <div className="crit small">{t.error}</div>}
+              {t.a && (
+                <>
+                  {!t.a.answerable && <Badge tone="warn" icon="info">The data cannot answer this</Badge>}
+                  <div style={{ whiteSpace: "pre-wrap" }}>{t.a.answer}</div>
+                  {t.a.citations.length > 0 && (
+                    <div style={{ display: "flex", gap: 8, alignItems: "center", flexWrap: "wrap" }}>
+                      <button className="btn ghost sm" onClick={() => onOpen(t.q, t.a!.citations)}><Icon name="link" size={12} />{t.a.citations.length} cited record{t.a.citations.length === 1 ? "" : "s"}</button>
+                      <span className="xs muted mono">{t.a.citations.slice(0, 4).map((c) => `${c.source}/${c.ref}`).join("  ")}{t.a.citations.length > 4 ? " …" : ""}</span>
+                    </div>
+                  )}
+                  {t.a.rejected_citations.length > 0 && <div className="xs warn">Dropped {t.a.rejected_citations.length} citation{t.a.rejected_citations.length > 1 ? "s" : ""} that do not exist in the data.</div>}
+                  {t.a.queries.length > 0 && (
+                    <details><summary className="xs muted" style={{ cursor: "pointer" }}>{t.a.queries.length} read-only quer{t.a.queries.length === 1 ? "y" : "ies"} run</summary>
+                      <div className="stack" style={{ gap: 6, marginTop: 6 }}>{t.a.queries.map((x, j) => <pre key={j} className="json">{x}</pre>)}</div>
+                    </details>
+                  )}
+                </>
               )}
-              {t.a.rejected_citations.length > 0 && (
-                <p className="warn-text small">Dropped {t.a.rejected_citations.length} citation(s) that do not exist in the data.</p>
-              )}
-              {t.a.queries.length > 0 && (
-                <details><summary className="small muted">{t.a.queries.length} quer{t.a.queries.length === 1 ? "y" : "ies"} run</summary>
-                  {t.a.queries.map((x, j) => <pre key={j} className="json">{x}</pre>)}
-                </details>
-              )}
-            </>
-          )}
-        </section>
-      ))}
-      <form className="ask" onSubmit={(e) => { e.preventDefault(); ask(q); }}>
-        <input value={q} onChange={(e) => setQ(e.target.value)} placeholder="Ask about headcount, call-outs, coverage, revenue, margin, receivables…" disabled={busy} />
-        <button disabled={busy || !q.trim()}>Ask</button>
+            </div>
+          </div>
+        ))}
+        <div ref={end} />
+      </div>
+      <form className="ask-bar" onSubmit={(e) => { e.preventDefault(); ask(q); }}>
+        <input value={q} onChange={(e) => setQ(e.target.value)} placeholder="Ask about headcount, call-outs, coverage, revenue, margin, receivables…" disabled={busy} aria-label="Question" />
+        <button className="btn" disabled={busy || !q.trim()}><Icon name="spark" size={14} />Ask</button>
       </form>
     </div>
   );
