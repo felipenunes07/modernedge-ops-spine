@@ -2,7 +2,7 @@
 
 test_llm_path.py replaces the client object itself; here the production code talks to anthropic.Anthropic, so the
 SDK builds the real HTTP request and decodes a real-shaped API response. This covers what a missing API key leaves
-open: that the SDK accepts our arguments, that the request carries the beta header and the json_schema format,
+open: that the SDK accepts our arguments and sends a standard request with the json_schema format,
 that the response decodes into our models, and that HTTP errors, overload retries, truncation and refusals hold
 the record instead of crashing or writing a guess.
 """
@@ -64,17 +64,19 @@ def read(llm: Llm) -> CalloutExtraction:
     return read_callout(llm, "log:7", "phone", "2026-10-14 16:05", "Ana", "Ana sick tonite, wont make it Corlett")
 
 
-def test_the_sdk_sends_a_well_formed_structured_output_request_and_decodes_the_answer(tmp_path):
+def test_the_sdk_sends_a_well_formed_structured_output_request_and_decodes_the_answer(tmp_path, monkeypatch):
+    monkeypatch.setenv("LLM_MODEL", "configured-test-model")
     wire = Wire((200, message(json.dumps(ANSWER))))
     got = read(llm_on(tmp_path, wire))
 
     assert got.absent_worker_name == "Ana Lopez" and got.absence_type == "SICK" and got.days[0].kind == "TODAY"
     req = wire.requests[0]
     assert req.url.path == "/v1/messages"
-    assert "server-side-fallback-2026-07-01" in req.headers["anthropic-beta"]
+    assert "anthropic-beta" not in req.headers
     assert "sk-test" in (req.headers.get("x-api-key", "") + req.headers.get("authorization", ""))
     body = wire.body()
-    assert body["model"] == "claude-opus-5-5"
+    assert "fallbacks" not in body
+    assert body["model"] == "configured-test-model"
     assert body["output_config"]["format"] == {"type": "json_schema", "schema": strict_schema(CalloutExtraction)}
     assert body["messages"][0]["content"][0]["text"].endswith("Message: Ana sick tonite, wont make it Corlett")
     assert "thinking" not in body and "budget_tokens" not in json.dumps(body)

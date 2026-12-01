@@ -45,11 +45,11 @@ def ask_with_model(db, monkeypatch, queries, plan, question="Which reason did th
     client = Mock()
     calls = [SimpleNamespace(stop_reason="tool_use", content=[SimpleNamespace(type="tool_use", id=str(n),
              input={"query":query})]) for n, query in enumerate(queries)]
-    client.beta.messages.create.side_effect = calls + [SimpleNamespace(stop_reason="end_turn",
+    client.messages.create.side_effect = calls + [SimpleNamespace(stop_reason="end_turn",
         content=[SimpleNamespace(type="text", text=json.dumps(plan))])]
     monkeypatch.setattr(chat.anthropic, "Anthropic", lambda **kwargs: client)
     response = chat.ask(Settings(database_url=db, anthropic_api_key="test"), question, screen)
-    return response, client.beta.messages.create.call_args.kwargs
+    return response, client.messages.create.call_args.kwargs
 
 
 def plan(facts, language="en"):
@@ -117,6 +117,7 @@ def test_http_chat_reads_and_links_the_same_record(db, monkeypatch):
         body = json.loads(request.content)
         requests.append(body)
         if len(requests) == 1:
+            assert "anthropic-beta" not in request.headers and "fallbacks" not in body
             assert body["tools"][0]["name"] == "run_sql"
             assert "facts" in body["output_config"]["format"]["schema"]["required"]
             blocks = [{"type":"tool_use","id":"tool1","name":"run_sql","input":{"query":ALPHA}}]
@@ -188,10 +189,10 @@ def test_question_keeps_its_screen_scope_and_still_requires_verified_records(db,
     screen=chat.ScreenContext(page="Coverage billing",period="2037-10",scope={"billing":{"building":"Test site","status":"unbilled"}})
     client=Mock()
     draft=plan([(1,"building","Unverified view value")])
-    client.beta.messages.create.return_value=SimpleNamespace(stop_reason="end_turn",content=[SimpleNamespace(type="text",text=json.dumps(draft))])
+    client.messages.create.return_value=SimpleNamespace(stop_reason="end_turn",content=[SimpleNamespace(type="text",text=json.dumps(draft))])
     monkeypatch.setattr(chat.anthropic,"Anthropic",lambda **kwargs:client)
     result=chat.ask(Settings(database_url=db,anthropic_api_key="test"),"O que explica este saldo?",screen)
-    sent=client.beta.messages.create.call_args.kwargs
+    sent=client.messages.create.call_args.kwargs
     assert json.loads(sent["messages"][0]["content"])=={"question":"O que explica este saldo?","current_view":screen.model_dump()}
     assert not result["answerable"] and not result["citations"]
 

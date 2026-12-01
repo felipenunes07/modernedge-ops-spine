@@ -88,7 +88,7 @@ def test_a_blind_independent_reading_of_every_message_gives_the_golden_decisions
     llm.cache_dir = tmp_path / "cache"
     llm.cache_dir.mkdir()
     answers = BlindAnswers(folder)
-    llm.client = SimpleNamespace(beta=SimpleNamespace(messages=answers))
+    llm.client = SimpleNamespace(messages=answers)
     blind = process(s, ApiSnapshot.load(SNAP), LlmReader(llm), FakePayroll([]))
     if answers.missing:
         pytest.skip(f"{len(answers.missing)} requests changed since the blind answers were written; regenerate them")

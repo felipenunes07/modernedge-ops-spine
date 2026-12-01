@@ -44,7 +44,7 @@ s = Settings(data_dir=DATA, output_dir=OUT / "_out", period="2026-10", payroll_m
 llm = Llm(s)
 llm.cache_dir = OUT / "_cache"
 llm.cache_dir.mkdir(exist_ok=True)
-llm.client = SimpleNamespace(beta=SimpleNamespace(messages=Recorder()))
+llm.client = SimpleNamespace(messages=Recorder())
 llm.retries = 1 if hasattr(llm, "retries") else None
 process(s, ApiSnapshot.load(SNAP), LlmReader(llm), FakePayroll([]))
 print(len(list(OUT.glob("*.json"))), "requests recorded")

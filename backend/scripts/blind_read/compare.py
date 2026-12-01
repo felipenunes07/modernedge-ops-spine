@@ -41,7 +41,7 @@ llm.cache_dir = B / "_replay_cache"
 llm.cache_dir.mkdir(exist_ok=True)
 for f in llm.cache_dir.glob("*"):
     f.unlink()
-llm.client = SimpleNamespace(beta=SimpleNamespace(messages=Answers()))
+llm.client = SimpleNamespace(messages=Answers())
 blind = run(LlmReader(llm), B / "_o1")
 gold = run(FixtureReader(), B / "_o2")
 

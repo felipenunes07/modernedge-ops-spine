@@ -16,12 +16,18 @@ x-backend: &backend
     DISPATCH_URL: ${DISPATCH_URL:-http://host.docker.internal:8082}
     FINANCE_URL: ${FINANCE_URL:-http://host.docker.internal:8083}
     ANTHROPIC_API_KEY: ${ANTHROPIC_API_KEY:-}
+    LLM_MODEL: ${LLM_MODEL:-}
     PAYROLL_MODE: ${PAYROLL_MODE-live}
     PERIOD: ${PERIOD:-}
     WORKSPACE_NAME: ${WORKSPACE_NAME:-}
   volumes:
     - ${DATA_DIR:-./data}:/data:ro
-    - ${KPI_DOCS_DIR:-./package/ModernEdge_AI_Solutions_Engineer_Assessment/docs}:/client-docs:ro
+    - type: bind
+      source: ${KPI_DOCS_DIR:-${DATA_DIR:-./data}}
+      target: /client-docs
+      read_only: true
+      bind:
+        create_host_path: false
     - ./output:/output
     - cache:/cache
 

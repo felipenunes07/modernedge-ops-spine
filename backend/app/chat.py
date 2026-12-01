@@ -185,9 +185,8 @@ def ask(s: Settings, question: str, screen: ScreenContext | None = None) -> dict
     retrieved_rows = [observed_run] if observed_run else []
     for _ in range(MAX_TURNS):
         try:
-            resp = client.beta.messages.create(
+            resp = client.messages.create(
                 model=s.model, max_tokens=16000, system=instructions, tools=[TOOL], messages=messages,
-                betas=["server-side-fallback-2026-07-01"], fallbacks="default",
                 output_config={"effort": "medium", "format": {"type": "json_schema", "schema": ANSWER_SCHEMA}},
             )
         except anthropic.APIError as e:

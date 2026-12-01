@@ -1,6 +1,6 @@
 """The production model path (LlmReader -> Llm -> SDK) with a fake client in place of the API.
 
-What this proves: the request is well formed (model, strict schema, refusal fallback, PDFs as documents),
+What this proves: the request is well formed (model, strict schema, PDFs as documents),
 answers are validated, cached and retried, failures hold records instead of crashing, and the whole
 pipeline produces the golden decisions when the model answers as a correct reader would.
 What it cannot prove: how well the real model reads the real messages (that needs an API key).
@@ -43,7 +43,7 @@ def llm_with(tmp_path, answers) -> tuple[Llm, FakeMessages]:
     llm.cache_dir = tmp_path / "cache"
     llm.cache_dir.mkdir()
     fake = FakeMessages(answers)
-    llm.client = SimpleNamespace(beta=SimpleNamespace(messages=fake))
+    llm.client = SimpleNamespace(messages=fake)
     return llm, fake
 
 
@@ -82,7 +82,8 @@ def message():
                    "call logged", "Ilir Shala", "Calling out sick for tonight, Corlett night shift")
 
 
-def test_the_request_is_what_the_api_expects(tmp_path):
+def test_the_request_is_what_the_api_expects(tmp_path, monkeypatch):
+    monkeypatch.delenv("LLM_MODEL", raising=False)
     llm, fake = llm_with(tmp_path, [CALLOUT.model_dump_json()])
     out = LlmReader(llm).callout(message())
     assert out.absent_worker_name == "Ilir Shala"
@@ -90,7 +91,6 @@ def test_the_request_is_what_the_api_expects(tmp_path):
     assert req["model"] == "claude-opus-5-5"
     assert req["output_config"]["format"]["type"] == "json_schema"
     assert req["output_config"]["format"]["schema"] == strict_schema(CalloutExtraction)
-    assert req["fallbacks"] == "default" and "server-side-fallback-2026-07-01" in req["betas"]
     text = req["messages"][0]["content"][0]["text"]
     assert "Mon 2026-10-26 11:04" in text and "Calling out sick for tonight" in text and "Ilir Shala" in text
     assert "temperature" not in req and "thinking" not in req  # both rejected by this model with explicit values

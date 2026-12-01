@@ -40,10 +40,22 @@ def slug(heading):
     return re.sub(r"[^a-z0-9]+", "-", heading.lower()).strip("-")
 
 
+def _client_definitions() -> str:
+    if docs := os.getenv("KPI_DOCS_DIR"):
+        directories = (Path(docs),)
+    else:
+        data = Path(os.getenv("DATA_DIR") or "./data").resolve()
+        directories = (data.parent / "docs", data)
+    for directory in directories:
+        path = directory / "kpi_definitions.md"
+        if path.is_file():
+            return path.read_text(encoding="utf-8-sig")
+    return ""
+
+
 @router.get("/api/definitions")
 def definitions():
-    path = Path(os.getenv("KPI_DOCS_DIR", "/client-docs")) / "kpi_definitions.md"
-    source = path.read_text(encoding="utf-8-sig") if path.is_file() else ""
+    source = _client_definitions()
     parts = re.split(r"(?m)^\*\*([^*\n]+)\*\*\s*$", source)
     sections = {name: re.split(r"(?m)^#{1,6}[ \t]+", body, maxsplit=1)[0].strip()
                 for name, body in zip(parts[1::2], parts[2::2])}

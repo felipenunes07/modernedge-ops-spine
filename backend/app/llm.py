@@ -112,11 +112,9 @@ class Llm:
         raise LlmUnavailable(f"LLM output failed validation 3 times: {last_error}")
 
     def _create(self, schema: dict, system: str, content: list[dict]):
-        return self.client.beta.messages.create(
+        return self.client.messages.create(
             model=self.s.model,
             max_tokens=16000,
-            betas=["server-side-fallback-2026-07-01"],
-            fallbacks="default",
             output_config={"effort": "medium", "format": {"type": "json_schema", "schema": schema}},
             system=system,
             messages=[{"role": "user", "content": content}],

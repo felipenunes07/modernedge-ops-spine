@@ -9,6 +9,7 @@ __pycache__/
 .pytest_cache/
 node_modules/
 frontend/dist/
+/frontend/public/mock/
 .cache/
 .audit/
 *.tsbuildinfo

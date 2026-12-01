@@ -9,9 +9,16 @@ Leadership at a unionized building-services company cannot see who is in each bu
 3. Put `ANTHROPIC_API_KEY=...` in `.env` next to `docker-compose.yml`.
 4. Run `docker compose up --build`.
 
+If you use the extracted package in place, point Compose at its two directories in the root `.env`.
+
+```dotenv
+DATA_DIR=./package/ModernEdge_AI_Solutions_Engineer_Assessment/data
+KPI_DOCS_DIR=./package/ModernEdge_AI_Solutions_Engineer_Assessment/docs
+```
+
 The `pipeline` service runs once and writes `./output`. Then the interface is at http://localhost:3000, and the API is at http://localhost:8000.
 
-**Exploring the month.** In **Executive overview**, open an absence or dispatch rate to inspect the numerator, denominator, building contribution and underlying records. **All KPIs** connects the figures to their definition, calculation, sources and decisions. Set `KPI_DOCS_DIR` to the directory containing the client's `kpi_definitions.md` to show its original wording. Compose defaults to the extracted assessment's `package/ModernEdge_AI_Solutions_Engineer_Assessment/docs`. Without the document the UI labels its descriptions as implementation methodology. The workspace uses the finance entity name for a single-entity portfolio. Set `WORKSPACE_NAME` to name a multi-entity portfolio.
+**Exploring the month.** In **Executive overview**, open an absence or dispatch rate to inspect the numerator, denominator, building contribution and underlying records. **All KPIs** connects the figures to their definition, calculation, sources and decisions. When the client supplies `kpi_definitions.md`, the UI shows the client's wording. With data alone it shows **Implementation methodology**. The workspace uses the finance entity name for a single-entity portfolio. Set `WORKSPACE_NAME` to name a multi-entity portfolio.
 
 **Closing and rerunning.** **Month close** lists outstanding coverage, payroll holds, roster corrections and payroll setup follow-ups. Open a coverage note to print it, save a PDF or download the client's text. Recording a follow-up stores an operator note. Matching an invoice still requires an invoice line from the finance system. Payroll decisions go through the existing review queue.
 
@@ -20,8 +27,10 @@ The `pipeline` service runs once and writes `./output`. Then the interface is at
 | Variable | Default | Meaning |
 |---|---|---|
 | `DATA_DIR` | `./data` | Client files |
+| `KPI_DOCS_DIR` | Same as `DATA_DIR` in Compose | Existing host directory containing the optional `kpi_definitions.md`. When running Python directly, it also discovers a sibling `docs` directory. |
 | `PAYROLL_URL`, `DISPATCH_URL`, `FINANCE_URL` | `http://host.docker.internal:8081` / `8082` / `8083` | The three client systems |
-| `ANTHROPIC_API_KEY` | none | Model used to read call-out messages, scanned forms and the chatbot |
+| `ANTHROPIC_API_KEY` | none | Anthropic credential for extraction and chat |
+| `LLM_MODEL` | `claude-opus-5-5` | Anthropic model ID for extraction and chat. The model must support PDF inputs, structured outputs, medium effort and tool use on the standard Messages API. |
 | `PAYROLL_MODE` | `live` | `dry-run` decides everything and writes nothing to payroll |
 | `PERIOD` | derived from the time clock | Reporting month, `YYYY-MM` |
 
@@ -134,11 +143,18 @@ Check the final pytest summary for **zero failures and zero skips**. `-rs` print
 
 - **`test_golden.py`** runs the whole decision path on the sample data using fixed extractions. It checks all 52 absences (who, date, code, written or held), the KPI counts for every building, AR buckets, revenue and labor tie-outs, backup-note privacy and a renamed-location-codes variant. It is skipped when the sample data is absent.
 - **`test_absence_rules.py`** covers Article 14 edge cases.
+- **`test_small_portfolio.py`** builds a February 2028 close for one building and three legal entities. Its expected payroll decisions, margin, receivables and shift charges are calculated from the invented source records. It exercises fixed-fee coverage, both note formats and an unidentified Exhibit C. **`test_unseen_paf.py`** covers new-hire legibility and forms that require manual review.
 - **`test_payroll_writer.py`** covers a fake payroll that fails like the real one.
 - **`test_finance_reports.py`** covers the report parsers.
 - **`test_calculations.py`** covers billable amounts against the client's invoices, AR, dates and punches.
 - **`test_names.py`** covers name and building matching.
 - **`test_chat.py` and `test_chat_evidence.py`** check that every displayed fact belongs to a record retrieved for that question. They exercise the HTTP question and source endpoints, mismatched absence reasons, unrelated citations and monetary claims. The SDK exchange uses a local test transport.
+
+For an optional live language check, run the command below from the repository root with a working provider key. It sends two invented French messages through the production reader using a temporary cache. One reports a sick child for tomorrow's night shift. The other confirms attendance and asks when to arrive. The script has no payroll client.
+
+```
+docker compose run --build --rm --no-deps -v ./backend/scripts/check_french_callouts.py:/app/check_french_callouts.py:ro api python /app/check_french_callouts.py
+```
 
 ## Decisions
 
