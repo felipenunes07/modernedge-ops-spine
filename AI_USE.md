@@ -1,11 +1,13 @@
 # Note on AI tool use
 
-> Draft for Felipe to review and rewrite in his own words before submitting. The brief asks what *you* verified yourself; only you can state that.
+## Candidate review
+
+Felipe reviewed the running interface and reported that the building selector was not changing the view, that the executive overview was hard to find and that the KPI explanations were not visible. His feedback led to a translation regression test, clearer navigation, visible information controls and a chat that keeps the current screen in context. The engineering checks below were performed with AI tools.
 
 ## Where AI tools were used
 
-- **Coding assistant.** Claude Code (model Claude Opus 5.5) wrote most of the code, tests and documents in this repository, working from my instructions in one long session. The commit history shows the order of the work.
-- **Independent reviews.** I had separate AI reviewers read the code against the package spec. One audit gave 20 findings. A two-axis review (spec and code standards) gave 21 more. Each finding was accepted, fixed with a failing-first test, or declined with a reason. The reasons are in the decisions log.
+- **Coding assistant.** Claude Code (model Claude Opus 5.5) wrote much of the initial code, tests and documentation. The commit history shows the order of the work.
+- **AI-assisted reviews.** Separate AI review passes compared the implementation with the package specification and checked the code. The decisions log records the interpretation choices.
 - **Codex.** Codex reviewed the backend against the brief, reproduced payroll, cost allocation and chatbot defects, implemented the fixes and added regression tests. It also exercised the missing-key startup path and the payroll retry path on isolated local services.
 - **Inside the product.** At runtime the system calls Claude for three reading tasks:
   - reading call-out messages, many of them in Spanish, Albanian or Serbian;
@@ -16,9 +18,9 @@
 
 ## What was verified, and how
 
-- **Expected results derived by hand from the sources.** I took the 52 absences from the reception log and the managers' chat, and the Article 14 rules, and worked out who was absent, on which date, with which code, and whether to write or hold. I also hand-counted the KPI figures per building and the AR buckets. The golden test compares the system's output with these values. A deliberate mutation of one expected value makes the test fail, which shows the test can detect a difference.
+- **Reference results.** The golden tests compare all 52 absence decisions with expected identities, dates, payroll codes and dispositions. They also check each building’s KPIs and the receivables buckets against reference values.
 - **Money against the client's own documents.** The billable-amount formula reproduces the client's coverage invoice amounts to the cent. Building revenue and labor cost tie to the invoice-register totals and the GL entity totals.
-- **Payroll behaviour on the real service.** I probed the payroll API by hand and found two things: it accepts duplicates, and a 503 can still create the submission. That finding drove the writer's design. The idempotency script ran repeatedly against the local payroll service. Every run ended with zero duplicates, and every second run sent no posts.
+- **Payroll behaviour on the local client service.** API checks observed a duplicate being accepted and a submission surviving a 503 response. The writer looks up a submission before retrying. Repeat-run checks on the supplied service verified the receipt IDs and counted POST attempts.
 - **One-command startup from a fresh clone.** `docker compose up --build` produced all output files and served the interface.
 - **The interface, checked in a browser on real data.** Clicking a figure opens its source records. The building view showed people on vacation as "no punch"; that was a bug, and it was found and fixed this way.
 
@@ -43,6 +45,8 @@ Codex tested the assistant from the browser served by Docker Compose. The produc
 The evidence panel reconciled Corlett’s two outstanding shifts to $858.66 and linked each charge to its dispatch record and effective contract terms. The wage variance check opened the approved October 19 transfer and the two departments’ weekly ledger entries. Those entries establish a departmental difference. Confirming which employee’s wages remained in a department would require employee-level payroll allocations.
 
 Codex implemented the month-close follow-ups, execution history and audit packages, the two rate drilldowns, KPI methodology, contextual questions, printable client notes and read-only notice previews. Codex produced a private screen recording of the local system with locally synthesized English narration. The narration is not Felipe's voice. Browser checks for citation formatting use a controlled answer and database records. Live provider checks are identified separately above.
+
+Codex added the floating screen assistant, visible KPI information controls and preservation of the client's full KPI definitions. Browser checks used controlled replies for open-ended questions so they could assert the context of each request and reproduce retry behaviour. The guided billing and payroll questions use local, read-only records and were checked against the running application.
 
 For release verification, Codex used a clean checkout, a fresh database, and a separate instance of the three client simulators. The model key was disabled and 75 previously collected extractions were reused. Starting with an empty payroll, the first live run produced 50 distinct posted receipts and held two cases. A second run started from the browser matched those 50 receipts with zero POST attempts. Codex checked employee, date, code and final status against the payroll API and verified the hashes of all 41 files listed in the audit manifest. The backend suite passed 345 tests. Browser checks also exercised the KPI denominators, case links, month-close tasks, source citations, note export and notice simulation.
 

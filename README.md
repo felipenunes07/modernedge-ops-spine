@@ -66,7 +66,9 @@ The React and TypeScript workspace opens on **Portfolio overview**. Select a bui
 
 Coverage billing compares a posting's contract amount to its matched invoice and backup note. The payroll register traces each absence from the original message to the union rule and submission receipt. The review queue shows the evidence beside the decision. Data quality opens the two sides of a reconciliation or the action taken on a flagged record. Ask the data opens each cited source independently. Use **Ctrl+K** (**⌘K** on Mac) to find a page, building, employee absence, posting or invoice.
 
-The two Playwright regression scripts in `frontend/tests` run against an already running workspace. Use `python frontend/tests/translated_building_picker.py http://localhost:3000` for browser translation and navigation history. Use `python frontend/tests/workspace_drilldowns.py http://localhost:3000` for billing filters, nested evidence, citations, reconciliation and mobile navigation. Both accept `--channel msedge` for a locally installed Edge browser.
+Select the circled **i** beside a KPI to inspect its definition, calculation, sources and applicable decisions. **Ask this screen**, in the lower-right corner, opens a conversation beside the current page or evidence panel. Expand **Current view** to check the selection. A new question uses the active building, filters and record. Following up on a previous answer uses that answer’s original selection. When a register search is active, the context includes its match count and up to twelve record IDs. Two suggested questions read directly from stored data: unbilled shifts in the selected billing view and payroll receipts for a selected execution. Those answers are labelled **From the records**. Free-form questions use the configured model and read-only queries.
+
+The Playwright scripts in `frontend/tests` run against a running workspace. Use `screen_assistant.py` for context changes, follow-ups and keyboard behaviour, `screen_lookups.py` for the two database-backed questions and their citations, and `kpi_info.py` for the information controls. Run a script with `python frontend/tests/<script>.py http://localhost:3000`. The translation, drilldown, metric and workflow scripts cover the underlying screens.
 
 **Traceability.** Every input record is stored in `source_record(source, ref, data)`: roster row, punch, call-out, chat message, model extraction, dispatch posting, invoice line, GL line, AR document and contract building. Each KPI figure, roster line and chatbot answer carries the `(source, ref)` keys behind it.
 
@@ -119,7 +121,7 @@ DATABASE_URL=postgresql://... python -m pytest tests/test_chat.py
 python -m scripts.verify_payroll_idempotency   # needs the mock systems running
 ```
 
-- **`test_golden.py`** runs the whole decision path on the sample data, with hand-written extractions in place of the model. It compares the result with expectations I derived by hand from the sources: all 52 absences (who, date, code, written or held), the KPI counts for every building, AR buckets, revenue and labor tie-outs, backup-note privacy, and a renamed-location-codes variant. It is skipped when the sample data is absent.
+- **`test_golden.py`** runs the whole decision path on the sample data using fixed extractions. It checks all 52 absences (who, date, code, written or held), the KPI counts for every building, AR buckets, revenue and labor tie-outs, backup-note privacy and a renamed-location-codes variant. It is skipped when the sample data is absent.
 - **`test_absence_rules.py`** covers Article 14 edge cases.
 - **`test_payroll_writer.py`** covers a fake payroll that fails like the real one.
 - **`test_finance_reports.py`** covers the report parsers.
