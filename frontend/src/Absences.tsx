@@ -126,26 +126,33 @@ export function Absences({ initial, onOpen, onJourney, run }: {
           <input type="date" aria-label="Absence date" value={date} onChange={e => setDate(e.target.value)}/>
           {(outcome !== "all" || code || building || date || q) && <button className="link small" onClick={reset}>Clear filters</button>}
         </div>
-        <div className="table-wrap"><table className="t pay-table">
-          <thead><tr><th>Employee / building</th><th>Missed shift</th><th>Notice</th><th>Payroll code</th><th>Outcome / receipt</th><th>Evidence</th></tr></thead>
+        <div className="table-wrap"><table className="t pay-table" aria-label="Absence register">
+          <thead><tr>
+            <th scope="col" className="pay-employee-col">Employee / building</th><th scope="col" className="pay-shift-col">Missed shift</th>
+            <th scope="col" className="pay-notice-col">Notice</th><th scope="col" className="pay-code-col">Payroll code</th>
+            <th scope="col" className="pay-outcome-col">Outcome / receipt</th><th scope="col" className="pay-evidence-col">Evidence</th><th scope="col">Case</th>
+          </tr></thead>
           <tbody>{shown.map(({ a, status }) => {
             const h = noticeHours(a);
             return <tr key={a.id}>
-              <td><button className="person-link" onClick={() => onJourney(a.id)}><Person name={a.employee_name} sub={a.building ?? "Unknown building"} /></button></td>
-              <td><strong>{shortDate(a.date) || "Date unknown"}</strong><small className="cell-detail">{a.shift ? a.shift.toLowerCase() + " shift" : "Shift unknown"}</small></td>
-              <td className="tnum">{h === null ? "Unknown" : h < 0 ? "After start" : h.toFixed(1) + " h"}</td>
-              <td><Code code={a.code} /> <small className="cell-detail">{a.kind?.toLowerCase().replaceAll("_", " ") ?? "Unclassified"}</small></td>
-              <td><Badge tone={status.tone}>{status.label}</Badge>
-                {matches(status.key, "review") && a.reason && <small className="cell-detail">{a.reason}</small>}
+              <td className="pay-person"><button className="person-link" onClick={() => onJourney(a.id)}><Person name={a.employee_name} sub={a.building ?? "Unknown building"} /></button></td>
+              <td><span className="pay-field-label" aria-hidden="true">Missed shift</span><strong>{shortDate(a.date) || "Date unknown"}</strong><small className="cell-detail">{a.shift ? a.shift.toLowerCase() + " shift" : "Shift unknown"}</small></td>
+              <td className="tnum"><span className="pay-field-label" aria-hidden="true">Notice</span>{h === null ? "Unknown" : h < 0 ? "After start" : h.toFixed(1) + " h"}</td>
+              <td><span className="pay-field-label" aria-hidden="true">Payroll code</span><Code code={a.code} /><small className="cell-detail">{a.kind?.toLowerCase().replaceAll("_", " ") ?? "Unclassified"}</small></td>
+              <td><span className="pay-field-label" aria-hidden="true">Outcome / receipt</span><Badge tone={status.tone}>{status.label}</Badge>
                 {a.submission_id && a.submission_id !== "DRY-RUN" && <small className="cell-detail mono">{a.submission_id}</small>}
-                {matches(status.key, "review") && <a className="pay-row-action" href={"#/review/" + a.id}>Review case <Icon name="arrow" size={12}/></a>}
+                {matches(status.key, "review") && a.reason && <details className="pay-hold-reason"><summary>Hold reason</summary><small className="cell-detail">{a.reason}</small></details>}
               </td>
               <td><SourcesLink title={sourceName(a.source) + " · " + a.source_ref} refs={[{ source: a.source, ref: a.source_ref }, { source: a.source + "_extraction", ref: a.source_ref }]} onOpen={onOpen} label={sourceName(a.source)} />
-                {a.extraction_confidence != null && <small className="cell-detail">Model reading · {Math.round(a.extraction_confidence*100)}% confidence</small>}
-                <button className="pay-row-action" onClick={() => onJourney(a.id)}>View journey <Icon name="arrow" size={12}/></button></td>
+                {a.extraction_confidence != null && <small className="cell-detail">{Math.round(a.extraction_confidence*100)}% model confidence</small>}
+              </td>
+              <td className="pay-actions">
+                {matches(status.key, "review") && <a className="pay-row-action" href={"#/review/" + a.id}>Review case <Icon name="arrow" size={12}/></a>}
+                <button className="pay-row-action" onClick={() => onJourney(a.id)}>View journey <Icon name="arrow" size={12}/></button>
+              </td>
             </tr>;
           })}
-          {!shown.length && <tr><td colSpan={6} className="empty">{rows.length ? "No absences match these filters." : "No absences were recorded for this period."}</td></tr>}</tbody>
+          {!shown.length && <tr><td colSpan={7} className="empty">{rows.length ? "No absences match these filters." : "No absences were recorded for this period."}</td></tr>}</tbody>
         </table></div>
       </Card>
     </div>;
