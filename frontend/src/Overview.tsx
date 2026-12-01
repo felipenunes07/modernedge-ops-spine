@@ -1,7 +1,8 @@
 import { useState, type ReactNode } from "react";
 import { Absence, ArBucket, api, KpiRow, Ref, RunInfo } from "./api";
 import { KpiTable } from "./KpiTable";
-import { Badge, Card, Code, CODE_LABEL, Icon, Meter, money, money0, moneyShort, OpenRefs, PageHead, pct, SourcesLink, Tile, useTip } from "./ui";
+import { DailyChart, Featured, Hero, HeroStat, pickFeatured, Pipeline } from "./Story";
+import { Badge, Card, Code, CODE_LABEL, Icon, Meter, money, money0, moneyShort, OpenRefs, pct, SourcesLink, useTip } from "./ui";
 import { Loadable, useLoad } from "./useLoad";
 
 type Nav = { building: (name: string) => void; absences: (filter: { building?: string; date?: string }) => void; journey: (id: number) => void };
@@ -208,9 +209,10 @@ function Receivables({ ar, onOpen }: { ar: ArBucket[]; onOpen: OpenRefs }) {
   );
 }
 
-export function Overview({ run, onOpen, go }: { run: RunInfo | null; onOpen: OpenRefs; go: Nav & { review: () => void } }) {
+export function Overview({ run, onOpen, go }: { run: RunInfo | null; onOpen: OpenRefs; go: Nav & { review: () => void; billing: () => void; quality: () => void } }) {
   const kpis = useLoad(api.kpis);
   const absences = useLoad(api.absences);
+  const coverage = useLoad(api.coverage);
   return (
     <Loadable state={kpis} what="the portfolio">
       {(d) => {
@@ -227,34 +229,42 @@ export function Overview({ run, onOpen, go }: { run: RunInfo | null; onOpen: Ope
         const overdueAmt = overdue.reduce((s, b) => s + b.open_amount, 0);
         const alerts = buildAlerts(rows, d.ar_aging, run);
         const monthName = run ? new Date(`${run.period}-15T12:00`).toLocaleDateString("en-US", { month: "long", year: "numeric" }) : "";
+        const stats: HeroStat[] = [
+          { label: "Revenue", value: money0(revenue), sub: `${rows.length} buildings, ${d.clients.length} clients`, title: `Revenue ${money(revenue)}`, refs: refs("revenue") },
+          { label: "Gross margin", value: pct(revenue ? margin / revenue : 0), sub: `${money0(margin)} after ${money0(labor)} labor`, title: `Gross margin ${money(margin)}`, refs: refs("gross_margin") },
+          { label: "Shifts lost to call-outs", value: String(callouts), sub: `${pct(scheduled ? callouts / scheduled : 0)} of ${scheduled} scheduled`, title: "Call-out shifts", refs: refs("callout_shifts") },
+          { label: "Coverage never invoiced", value: money0(unbilled), sub: `${unbilledN} covered shift${unbilledN === 1 ? "" : "s"} on no invoice`, tone: unbilledN > 0 ? "crit" : "good", title: "Unbilled coverage", refs: refs("unbilled_coverage_count") },
+          { label: "Staffed posts", value: `${active} / ${contracted}`, sub: active < contracted ? `${contracted - active} short` : "all staffed", tone: active < contracted ? "crit" : "good", title: "Staffed posts", refs: refs("headcount_variance") },
+          { label: "Fill rate", value: pct(postings ? filled / postings : 0, 0), sub: `${Math.round(filled)} of ${postings} open shifts`, tone: postings && filled / postings < 0.9 ? "warn" : "good", title: "Dispatch postings", refs: refs("fill_rate") },
+          { label: "Overdue receivables", value: money0(overdueAmt), sub: `${pct(overdueAmt / Math.max(1, d.ar_aging.reduce((s, b) => s + b.open_amount, 0)), 0)} of open AR`, tone: overdueAmt > 0 ? "warn" : undefined, title: "Overdue receivables", refs: overdue.flatMap((b) => b.refs ?? []) },
+        ];
+        const short = contracted - active;
+        const headline = `${money0(revenue)} earned at ${pct(revenue ? margin / revenue : 0)} margin. ${unbilledN ? `${money0(unbilled)} of coverage was never billed` : "All coverage was billed"}${short > 0 ? `, and ${short} contracted post${short > 1 ? "s are" : " is"} unstaffed.` : "."}`;
         return (
           <div className="stack">
-            <PageHead eyebrow="Portfolio overview" title={monthName ? `${monthName} at a glance` : "Portfolio"}>
-              {rows.length} buildings for {d.clients.length} clients earned {money0(revenue)} and kept {pct(revenue ? margin / revenue : 0)} after labor.
-              {" "}{callouts} shifts were lost to call-outs and {Math.round(filled)} of {postings} open shifts were covered.
-            </PageHead>
+            <Hero month={monthName} headline={headline} stats={stats} onOpen={onOpen} />
 
-            <div className="tiles">
-              <Tile label="Revenue" icon="billing" value={money0(revenue)} sub="Invoice lines for the service month" onClick={() => onOpen(`Revenue ${money(revenue)}`, refs("revenue"))} />
-              <Tile label="Gross margin" icon="overview" value={pct(revenue ? margin / revenue : 0)} sub={`${money0(margin)} after ${money0(labor)} labor`} onClick={() => onOpen(`Gross margin ${money(margin)}`, refs("gross_margin"))} />
-              <Tile label="Staffed posts" icon="building" value={`${active} / ${contracted}`} sub={active < contracted ? `${contracted - active} contracted posts unfilled` : "Every contracted post staffed"} tone={active < contracted ? "crit" : undefined} onClick={() => onOpen("Staffed posts", refs("headcount_variance"))}>
-                <Meter value={active} max={contracted} tone={active < contracted ? "crit" : undefined} />
-              </Tile>
-              <Tile label="Call-out rate" icon="clock" value={pct(scheduled ? callouts / scheduled : 0)} sub={`${callouts} of ${scheduled} scheduled shifts`} onClick={() => onOpen("Call-out shifts", refs("callout_shifts"))} />
-              <Tile label="Fill rate" icon="check" value={pct(postings ? filled / postings : 0)} sub={`${Math.round(filled)} of ${postings} open shifts covered`} onClick={() => onOpen("Dispatch postings", refs("fill_rate"))}>
-                <Meter value={filled} max={postings} />
-              </Tile>
-              <Tile label="Unbilled coverage" icon="alert" value={money0(unbilled)} sub={`${unbilledN} covered shift${unbilledN === 1 ? "" : "s"} on no invoice`} tone={unbilledN > 0 ? "crit" : undefined} onClick={() => onOpen("Unbilled coverage", refs("unbilled_coverage_count"))} />
-              <Tile label="Overdue receivables" icon="doc" value={money0(overdueAmt)} sub={`${pct(overdueAmt / Math.max(1, d.ar_aging.reduce((s, b) => s + b.open_amount, 0)), 0)} of open AR is past due`} tone={overdueAmt > 0 ? "warn" : undefined} onClick={() => onOpen("Overdue receivables", overdue.flatMap((b) => b.refs ?? []))} />
-            </div>
+            <Loadable state={absences} what="call-outs">{(list) => (
+              <Loadable state={coverage} what="coverage">{(cov) => {
+                const pick = pickFeatured(list, cov);
+                return (
+                  <>
+                    <Pipeline absences={list} coverage={cov} exceptions={run?.summary.exceptions ?? 0}
+                      go={{ absences: () => go.absences({}), billing: go.billing, review: go.review, quality: go.quality }} />
+                    <div className="grid-3-1">
+                      {pick ? <Featured pick={pick} onJourney={go.journey} /> : <div />}
+                      <Attention alerts={alerts} onOpen={onOpen} go={go.review} />
+                    </div>
+                    <DailyChart absences={list} onDay={(date) => go.absences({ date })} />
+                  </>
+                );
+              }}</Loadable>
+            )}</Loadable>
 
-            <div className="grid-3-1">
-              <MoneyFlow rows={rows} onOpen={onOpen} go={go} />
-              <Attention alerts={alerts} onOpen={onOpen} go={go.review} />
-            </div>
+            <MoneyFlow rows={rows} onOpen={onOpen} go={go} />
 
             <div>
-              <div className="card-head" style={{ marginBottom: 10 }}><div><h2>Buildings</h2><div className="sub">Open a building for its shifts, people and coverage</div></div></div>
+              <div className="section-head"><h2>Buildings</h2><div className="sub">Open a building for its shifts, people and coverage</div></div>
               <BuildingCards rows={rows} go={go} />
             </div>
 

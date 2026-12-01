@@ -71,6 +71,8 @@ export default function App() {
     absences: (f: AbsenceFilter) => { location.hash = href("absences", f.building || f.date ? `${f.building ?? ""}|${f.date ?? ""}` : undefined); },
     journey: (id: number) => setJourney(id),
     review: () => { location.hash = href("review"); },
+    billing: () => { location.hash = href("billing"); },
+    quality: () => { location.hash = href("quality"); },
   };
   const held = run?.summary.held ?? 0;
   const groups = [...new Set(NAV.map((n) => n.group))];
