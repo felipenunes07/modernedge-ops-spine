@@ -92,8 +92,7 @@ def code_absences(e: Entitlement, requests: list[AbsenceRequest]) -> list[CodedA
                     r.ref, r.date, None, "14.5: cap reached",
                     review_reason="bereavement beyond three paid days: code needs a human decision",
                 )
-            elif late:
-                bereavement_used += 1
+            elif late:  # unpaid, so it does not use one of the three paid days
                 c = CodedAbsence(r.ref, r.date, "LTN", "14.9: less than 4 hours notice")
             else:
                 bereavement_used += 1

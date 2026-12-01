@@ -125,3 +125,28 @@ def test_backup_notes_follow_the_client_template_and_never_name_the_absent(resul
     assert "Billable amount:   $461.78" in files["P-1002-001"]
     assert "Replacement:       Jose Hernandez" in files["P-1002-001"]
     assert "Billable amount:   $299.82" in files["P-1029-058"]
+
+
+def test_a_dataset_with_different_location_codes_gives_the_same_kpis(tmp_path, result):
+    """The unseen dataset may not use BLD-nn codes. Rename every code and expect identical figures."""
+    import re
+    import shutil
+
+    from tests.golden import extractions
+
+    data = tmp_path / "data"
+    shutil.copytree(DATA, data)
+    roster = data / "hr" / "hr_roster.csv"
+    roster.write_text(re.sub(r"BLD-0(\d)", r"LOC 1\1", roster.read_text(encoding="utf-8")), encoding="utf-8")
+
+    class RenamedReader(FixtureReader):
+        def paf(self, path):
+            p = extractions.PAFS[path.name].model_copy()
+            for f in ("from_location", "to_location", "location"):
+                if getattr(p, f):
+                    setattr(p, f, re.sub(r"BLD-0(\d)", r"LOC 1\1", getattr(p, f)))
+            return p
+
+    s = Settings(data_dir=data, output_dir=tmp_path / "out", period="2026-10", payroll_mode="dry-run")
+    variant = process(s, ApiSnapshot.load(SNAP), RenamedReader(), FakePayroll([]))
+    assert {n: k.row() for n, k in variant.kpis.items()} == {n: k.row() for n, k in result.kpis.items()}

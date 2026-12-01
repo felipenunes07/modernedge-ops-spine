@@ -147,7 +147,8 @@ def attach_punches(cov: list[Coverage], punches: list[Punch], badges: dict[str, 
                   if start - timedelta(hours=3) <= p.at <= end + timedelta(hours=4)
                   and p.site_text in buildings[c.building].ta_sites]
         ins = sorted((p for p in window if p.kind == "IN"), key=lambda p: p.at)
-        outs = sorted((p for p in window if p.kind == "OUT"), key=lambda p: p.at)
+        # an OUT before the first IN is the end of the employee's own earlier shift, not this one
+        outs = sorted((p for p in window if p.kind == "OUT" and (not ins or p.at > ins[0].at)), key=lambda p: p.at)
         c.on_site = (ins[0].at if ins else None, outs[-1].at if outs else None)
         c.punch_refs = [p.ref for p in (ins[:1] + outs[-1:])]
 

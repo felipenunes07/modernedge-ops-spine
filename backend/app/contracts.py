@@ -13,6 +13,7 @@ from pathlib import Path
 from pypdf import PdfReader
 
 from .exceptions import ExceptionLog
+from .names import match_building
 
 
 def pdf_text(path: Path) -> str:
@@ -71,7 +72,7 @@ class BuildingTerms:
 
 
 ROW = re.compile(
-    r"(?P<name>[A-Z][A-Za-z0-9.'& -]*?) (?P<day>\d+) (?P<night>\d+) "
+    r"(?P<name>[A-Z0-9][A-Za-z0-9.'& -]*?) (?P<day>\d+) (?P<night>\d+) "
     r"(?P<pricing>Fixed monthly fee of \$(?P<fee>[\d,]+\.\d{2})|Cost plus (?P<markup>\d+(?:\.\d+)?)% on .*?\))"
     r" (?P<coverage>Included in the fixed fee\. Not separately billable\.|Billable at .*?Exhibit C\.)"
 )
@@ -161,7 +162,8 @@ def parse_amendment(path: Path, text: str, terms: list[BuildingTerms], log: Exce
                 "agreement terms used unamended for those clauses", 0.3)
 
     for kind, building, shift, old, new, eff in changes:
-        target = [t for t in terms if t.name.lower() == building.lower()]
+        name = match_building(building, [t.name for t in terms])[0]
+        target = [t for t in terms if t.name == name]
         if not target:
             log.add(path.name, building, "amendment names a building not in any Schedule B", "clause ignored", 0.3)
             continue

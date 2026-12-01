@@ -86,3 +86,18 @@ def test_ar_open_with_a_banner_above_the_header():
 def test_money_credit_suffix():
     assert money("1,250.00 CR") == Decimal("-1250.00")
     assert money("1,250.00 DR") == Decimal("1250.00")
+
+
+def test_schedule_b_building_names_may_start_with_a_digit():
+    from pathlib import Path
+
+    from app.contracts import parse_agreement
+    from app.exceptions import ExceptionLog
+    text = ('MASTER SERVICES AGREEMENT by and between Acme Realty ("Client") and Northgate LLC ("Contractor"). '
+            "SCHEDULE B: BUILDINGS Building Day posts Night posts Pricing basis Coverage labor "
+            "100 Main Street 2 5 Fixed monthly fee of $10,000.00 Included in the fixed fee. Not separately billable. "
+            "Tower 2 3 8 Cost plus 10% on Contractor's labor cost (base wages plus burden) "
+            "Billable at cost plus the same markup, subject to Exhibit C. Posts are staffed Monday to Friday.")
+    terms = parse_agreement(Path("x.pdf"), text, ExceptionLog())
+    assert [(t.name, t.day_posts, t.night_posts, t.pricing) for t in terms] == [
+        ("100 Main Street", 2, 5, "FIXED"), ("Tower 2", 3, 8, "COST_PLUS")]

@@ -27,7 +27,7 @@ def test_relative_days():
 def test_stated_contact_time_must_precede_the_message():
     posted = datetime(2026, 10, 15, 13, 20)
     assert stated_time(posted, "10:32") == datetime(2026, 10, 15, 10, 32)
-    assert stated_time(posted, "14:00") is None
+    assert stated_time(posted, "14:00") == datetime(2026, 10, 14, 14, 0)
     assert stated_time(posted, None) is None
 
 
@@ -73,3 +73,25 @@ def test_ar_aging_applies_payments_and_ages_credit_memos_from_their_date():
     assert totals["1_30"] == Decimal("30.00")  # 40 open on A, 1 day late, plus the -10 credit memo, 4 days old
     assert sum(totals.values()) == Decimal("30.00")
     assert {i.doc.doc_no for i in items} == {"A", "C"}
+
+
+def test_voicemail_timestamp_without_year_tolerates_clock_skew():
+    from app.sources import _vm_time
+    assert _vm_time("10/19 12:50", datetime(2026, 10, 19, 12, 45)) == datetime(2026, 10, 19, 12, 50)
+    assert _vm_time("12/31 23:10", datetime(2027, 1, 2, 8, 40)) == datetime(2026, 12, 31, 23, 10)
+
+
+def test_earliest_time_an_untimestamped_voicemail_could_have_been_left():
+    from app.callouts import earliest_voicemail_time
+    assert earliest_voicemail_time(datetime(2026, 10, 20, 8, 40)) == datetime(2026, 10, 19, 17, 30)
+    assert earliest_voicemail_time(datetime(2026, 10, 19, 8, 40)) == datetime(2026, 10, 16, 17, 30)  # Monday
+
+
+def test_bereavement_cap_counts_paid_days_only():
+    from app.absence_rules import AbsenceRequest, Entitlement, code_absences
+    e = Entitlement(True, "PERMANENT", date(2020, 1, 1), 5, False)
+    days = [date(2026, 10, d) for d in (19, 20, 21, 22)]
+    late = AbsenceRequest("a", "BEREAVEMENT", days[0], datetime(2026, 10, 19, 6, 0), datetime(2026, 10, 19, 7, 0))
+    rest = [AbsenceRequest(str(d), "BEREAVEMENT", d, datetime(2026, 10, 18, 9, 0), datetime(d.year, d.month, d.day, 7, 0))
+            for d in days[1:]]
+    assert [c.code for c in code_absences(e, [late, *rest])] == ["LTN", "BRV", "BRV", "BRV"]

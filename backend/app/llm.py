@@ -71,15 +71,10 @@ class Llm:
         last_error = None
         for _attempt in range(3):
             self.calls += 1
-            resp = self.client.beta.messages.create(
-                model=self.s.model,
-                max_tokens=16000,
-                betas=["server-side-fallback-2026-07-01"],
-                fallbacks="default",
-                output_config={"effort": "medium", "format": {"type": "json_schema", "schema": schema}},
-                system=system,
-                messages=[{"role": "user", "content": content}],
-            )
+            try:
+                resp = self._create(schema, system, content)
+            except anthropic.APIError as e:  # auth, model id, exhausted retries: the record is held, the run goes on
+                raise LlmUnavailable(f"model API error: {e}") from e
             if resp.stop_reason == "refusal":
                 raise LlmUnavailable("model declined the request")
             text = next((b.text for b in resp.content if b.type == "text"), "")
@@ -92,6 +87,17 @@ class Llm:
             cached.write_text(parsed.model_dump_json(indent=1), encoding="utf-8")
             return parsed
         raise LlmUnavailable(f"LLM output failed validation 3 times: {last_error}")
+
+    def _create(self, schema: dict, system: str, content: list[dict]):
+        return self.client.beta.messages.create(
+            model=self.s.model,
+            max_tokens=16000,
+            betas=["server-side-fallback-2026-07-01"],
+            fallbacks="default",
+            output_config={"effort": "medium", "format": {"type": "json_schema", "schema": schema}},
+            system=system,
+            messages=[{"role": "user", "content": content}],
+        )
 
 
 def pdf_block(path: Path) -> dict:

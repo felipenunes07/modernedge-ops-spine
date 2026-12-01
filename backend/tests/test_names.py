@@ -52,3 +52,15 @@ def test_accents_apostrophes_hyphens_and_compound_surnames():
     assert name_score("Lucia Cruz", "Lucia", "CRUZ") == 1.0
     assert name_score("Lucia Morales", "Lucia", "CRUZ") == 0.0
     assert name_score("LOPEZ, ANA MARIA", "Ana", "LOPEZ") == 1.0
+
+
+def test_chat_export_in_24_hour_and_android_formats(tmp_path):
+    from app.sources import read_chat
+    (tmp_path / "callouts").mkdir()
+    (tmp_path / "callouts" / "chat.txt").write_text(
+        "[10/07/26, 21:47:00] Carmen Ortiz: Jelena out tonight\n"
+        "10/08/26, 9:05 AM - Paul Brennan: got it\n", encoding="utf-8")
+    msgs = read_chat(tmp_path)
+    assert [(m.ref, m.author, m.text) for m in msgs] == [
+        ("2026-10-07 21:47:00", "Carmen Ortiz", "Jelena out tonight"),
+        ("2026-10-08 09:05:00", "Paul Brennan", "got it")]

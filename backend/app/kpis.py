@@ -145,10 +145,13 @@ def compute_kpis(buildings: dict[str, Building], emps: dict[str, Employee], even
                 kb.overtime_hours += 8
                 kb.overtime_dollars += c.overtime_dollars
                 kb.refs["overtime_hours"].append(c.id)
-            if c.billable is not None and c.invoice_line is None:
+            if buildings[c.building].terms.coverage_billable and c.invoice_line is None:
                 kb.unbilled_coverage_count += 1
-                kb.unbilled_coverage_dollars += c.billable
+                kb.unbilled_coverage_dollars += c.billable or ZERO
                 kb.refs["unbilled_coverage"].append(c.id)
+                if c.billable is None:
+                    log.add("dispatch/postings", c.id, "unbilled coverage with no identifiable covering employee",
+                            "counted as unbilled with amount 0; amount unknown", 0.3)
 
     names = list(buildings)
     for l in invoice_lines:

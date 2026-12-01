@@ -3,7 +3,7 @@
 import csv
 import re
 from dataclasses import dataclass
-from datetime import date, datetime
+from datetime import date, datetime, timedelta
 from decimal import Decimal
 from pathlib import Path
 from zoneinfo import ZoneInfo
@@ -15,7 +15,12 @@ LOCAL_TZ = ZoneInfo("America/New_York")
 
 def _d(text: str | None) -> date | None:
     text = (text or "").strip()
-    return date.fromisoformat(text) if text else None
+    for fmt in ("%Y-%m-%d", "%m/%d/%Y", "%m/%d/%y"):
+        try:
+            return datetime.strptime(text, fmt).date()
+        except ValueError:
+            continue
+    return None
 
 
 @dataclass
@@ -178,7 +183,7 @@ def _vm_time(text, logged_at: datetime) -> datetime | None:
     if year < 100:
         year += 2000
     vm = datetime(year, int(m[1]), int(m[2]), int(m[4]), int(m[5]))
-    if not m[3] and vm > logged_at:
+    if not m[3] and vm > logged_at + timedelta(days=1):  # "12/31" read in January; minutes of clock skew are not a year
         vm = vm.replace(year=year - 1)
     return vm
 
@@ -242,7 +247,9 @@ class ChatMessage:
         return self.at.strftime("%Y-%m-%d %H:%M:%S")
 
 
-CHAT_LINE = re.compile(r"^\[(?P<d>\d{1,2}/\d{1,2}/\d{2,4}),\s*(?P<t>\d{1,2}:\d{2}(?::\d{2})?\s*[AP]M)\]\s*(?P<rest>.*)$")
+# iOS "[10/07/26, 9:47:00 PM] Name: text" (12 or 24 hour) and Android "10/07/26, 9:47 PM - Name: text"
+CHAT_LINE = re.compile(
+    r"^\[?(?P<d>\d{1,2}/\d{1,2}/\d{2,4}),\s*(?P<t>\d{1,2}:\d{2}(?::\d{2})?(?:\s*[AaPp]\.?[Mm]\.?)?)\]?\s*(?:-\s*)?(?P<rest>.*)$")
 
 
 def read_chat(data_dir: Path) -> list[ChatMessage]:
@@ -257,8 +264,11 @@ def read_chat(data_dir: Path) -> list[ChatMessage]:
             continue
         d = m["d"]
         fmt_d = "%m/%d/%y" if len(d.split("/")[-1]) == 2 else "%m/%d/%Y"
-        t = m["t"].upper().replace(" ", "")
-        fmt_t = "%I:%M:%S%p" if t.count(":") == 2 else "%I:%M%p"
+        t = m["t"].upper().replace(" ", "").replace(".", "")
+        twelve = t.endswith(("AM", "PM"))
+        fmt_t = ("%I:%M:%S" if t.count(":") == 2 else "%I:%M") + ("%p" if twelve else "")
+        if not twelve:
+            fmt_t = fmt_t.replace("%I", "%H")
         at = datetime.strptime(f"{d} {t}", f"{fmt_d} {fmt_t}")
         rest = m["rest"]
         author, sep, text = rest.partition(": ")

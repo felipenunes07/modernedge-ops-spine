@@ -49,4 +49,4 @@ class Settings:
 
     @property
     def llm_cache_dir(self) -> Path:
-        return Path(_env("LLM_CACHE_DIR", str(self.output_dir / ".llm_cache")))
+        return Path(_env("LLM_CACHE_DIR", "./.cache/llm"))

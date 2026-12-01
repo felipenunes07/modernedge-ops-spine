@@ -8,13 +8,17 @@ conflicts end up in the exceptions list instead of being silently resolved.
 import re
 from collections import Counter, defaultdict
 from dataclasses import dataclass, field
-from datetime import date, timedelta
+from datetime import date, datetime, timedelta
 
 from .contracts import BuildingTerms
 from .exceptions import ExceptionLog
 from .extraction import PafExtraction
 from .names import match_building, name_score, person_tokens
 from .sources import BudgetRow, Punch, RosterRow
+
+
+# a location code followed by its name, as PAFs print it: "BLD-05 (Bramwell House)", "LOC 12 (Annex)"
+LOCATION_WITH_LABEL = r"\b([A-Z]{1,5}[- ]?\d{1,4})\s*\(([^)]+)\)"
 
 
 @dataclass
@@ -91,7 +95,7 @@ def _code_votes(roster: list[RosterRow], budget: list[BudgetRow], punches: list[
     # 1. PAF text "BLD-05 (Bramwell House)"
     for _, paf in pafs:
         for text in (paf.from_location, paf.to_location, paf.location):
-            for code, label in re.findall(r"(BLD-\d+)\s*\(([^)]+)\)", text or ""):
+            for code, label in re.findall(LOCATION_WITH_LABEL, text or ""):
                 b, conf = match_building(label, names)
                 if b:
                     votes[code][b] += 3 * conf
@@ -102,13 +106,15 @@ def _code_votes(roster: list[RosterRow], budget: list[BudgetRow], punches: list[
         if not b or len(toks) < 2:
             continue
         r = by_name.get((toks[0], toks[-1]))
-        if r and r.home_location.startswith("BLD"):
+        if r and r.employment_type == "PERMANENT":
             votes[r.home_location][b] += 0.5 * conf
     # 3. time clock: where the employees of each code punch
-    badge_code = {re.sub(r"\D", "", r.employee_id).lstrip("0"): r.home_location for r in roster}
+    # only permanent staff have a home location worth voting on; floaters punch everywhere
+    badge_code = {re.sub(r"\D", "", r.employee_id).lstrip("0"): r.home_location for r in roster
+                  if r.employment_type == "PERMANENT"}
     for p in punches:
         code = badge_code.get(p.badge)
-        if code and code.startswith("BLD") and p.kind == "IN":
+        if code and p.kind == "IN":
             b, conf = match_building(p.site_text, names)
             if b:
                 votes[code][b] += 0.05 * conf
@@ -131,7 +137,7 @@ def resolve_buildings(terms: list[BuildingTerms], roster: list[RosterRow], budge
             log.add("hr_roster.csv", code, f"location code evidence split: {dict(counter)}",
                     f"mapped to {best}", round(share, 2))
     mapped = {c for b in buildings.values() for c in b.hr_codes}
-    for code in sorted({r.home_location for r in roster} - mapped - {"FLOAT"}):
+    for code in sorted({r.home_location for r in roster if r.employment_type == "PERMANENT"} - mapped):
         log.add("hr_roster.csv", code, "HR location code matches no building in any agreement",
                 "employees at this code have no home building", 0.0)
 
@@ -152,6 +158,10 @@ def resolve_buildings(terms: list[BuildingTerms], roster: list[RosterRow], budge
     for b, counter in dept_votes.items():
         (dept, score), *rest = counter.most_common()
         buildings[b].department = dept
+        others = [o.name for o in buildings.values() if o.name != b and o.department == dept]
+        if others:
+            log.add("finance/sites", b, f"department {dept} also maps to {', '.join(others)}",
+                    "labor cost cannot be split by building; review", 0.3)
         if rest:
             log.add("finance/sites", b, f"department evidence split: {dict(counter)}", f"used {dept}",
                     round(score / sum(counter.values()), 2))
@@ -202,7 +212,11 @@ def build_employees(roster: list[RosterRow], buildings: dict[str, Building],
     for r in roster:
         if seen_ids[r.employee_id] > 1:
             log.add("hr_roster.csv", r.ref, f"duplicate employee_id {r.employee_id}", "last row kept", 0.5)
-        emps[r.employee_id] = Employee(r, code_map, hire_date=r.hire_date, termination_date=r.termination_date)
+        emps[r.employee_id] = Employee(r, code_map, hire_date=r.hire_date or date.min,
+                                       termination_date=r.termination_date)
+        if r.hire_date is None:
+            log.add("hr_roster.csv", r.ref, f"{r.employee_id} has no hire date",
+                    "treated as employed before the period and past probation", 0.4)
         if r.status == "TERMINATED" and not r.termination_date:
             log.add("hr_roster.csv", r.ref, "terminated with no termination date", "treated as terminated before the period", 0.5)
             emps[r.employee_id].termination_date = period_start - timedelta(days=1)
@@ -219,13 +233,22 @@ def build_employees(roster: list[RosterRow], buildings: dict[str, Building],
             cands = [e for e in emps.values()
                      if name_score(paf.employee_name, e.hr.first_name, e.hr.last_name) >= 0.85]
             emp = cands[0] if len(cands) == 1 else None
+        if emp is None and paf.action == "NEW_HIRE" and approved and paf.employee_id:
+            emp = _hire_from_paf(paf, ref, code_map, names)
+            if emp:
+                emps[emp.id] = emp
+                log.add(ref, emp.id, "approved new hire not on the HR roster", "employee added from the form", 0.8)
+                continue
         if emp is None:
             log.add(ref, paf.employee_name, "PAF employee not found in HR roster", "form ignored", 0.3)
             continue
         if name_score(paf.employee_name, emp.hr.first_name, emp.hr.last_name) < 0.85:
             log.add(ref, emp.id, f"PAF name '{paf.employee_name}' does not match roster name '{emp.name}'",
                     "matched on employee ID", 0.6)
-        eff = date.fromisoformat(paf.effective_date) if paf.effective_date else None
+        eff = _parse_date(paf.effective_date)
+        if paf.effective_date and eff is None:
+            log.add(ref, emp.id, f"effective date '{paf.effective_date}' not readable", "form not applied", 0.3)
+            continue
         if not approved:
             missing = [a.role for a in paf.approvals if not a.signed]
             log.add(ref, emp.id, f"{paf.action} not in effect: missing approval(s) {', '.join(missing)}",
@@ -252,6 +275,8 @@ def build_employees(roster: list[RosterRow], buildings: dict[str, Building],
                 log.add(ref, emp.id, f"roster termination date {emp.termination_date} differs from PAF {eff}",
                         "PAF date applied", 0.9)
             emp.termination_date = eff
+        elif paf.action not in ("TRANSFER", "TERMINATION", "NEW_HIRE"):
+            log.add(ref, emp.id, f"approved {paf.action} form", "not applied automatically; review", 0.5)
         elif paf.action == "NEW_HIRE" and eff:
             if emp.hire_date != eff:
                 log.add(ref, emp.id, f"roster hire date {emp.hire_date} differs from PAF {eff}", "PAF date applied", 0.9)
@@ -259,9 +284,34 @@ def build_employees(roster: list[RosterRow], buildings: dict[str, Building],
     return emps
 
 
+def _parse_date(text: str | None) -> date | None:
+    for fmt in ("%Y-%m-%d", "%m/%d/%Y", "%m/%d/%y"):
+        try:
+            return datetime.strptime((text or "").strip(), fmt).date()
+        except ValueError:
+            continue
+    return None
+
+
+def _hire_from_paf(paf: PafExtraction, ref: str, code_map: dict, names: list[str]) -> "Employee | None":
+    loc = paf.location or paf.to_location or ""
+    code = _code(loc)
+    building = code_map.get(code) or match_building(loc.split(",")[0], names)[0]
+    eff = _parse_date(paf.effective_date)
+    if not (building and eff and paf.job_class):
+        return None
+    if code is None:
+        code = next((c for c, b in code_map.items() if b == building), building)
+    given, _, family = paf.employee_name.replace(".", "").rpartition(" ")
+    row = RosterRow(paf.employee_id.strip().upper(), family.upper(), (given or family).split(" ")[0], "",
+                    paf.job_class.strip().title(), bool(paf.union_member), "", code, "",
+                    "NIGHT" if "night" in loc.lower() else "DAY", "PERMANENT", eff, "ACTIVE", None, 0, False, "", ref)
+    return Employee(row, {**code_map, code: building}, hire_date=eff)
+
+
 def _code(text: str | None) -> str | None:
-    m = re.search(r"BLD-\d+", text or "")
-    return m.group(0) if m else None
+    m = re.search(LOCATION_WITH_LABEL, text or "")
+    return m.group(1) if m else None
 
 
 def match_payroll(emps: dict[str, Employee], payroll_emps: list[dict], log: ExceptionLog) -> None:

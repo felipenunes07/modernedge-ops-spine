@@ -82,6 +82,17 @@ def after_midnight_reading(refs: list[DayReference], base: date) -> list[date]:
     return sorted({d for r in refs if (d := resolve_day(r, base - timedelta(days=1) if r.kind == "TOMORROW" else base))})
 
 
+RECEPTION_CLOSE = time(17, 30)  # data guide: live calls 8:30 a.m. to 5:30 p.m. on weekdays, voicemail otherwise
+
+
+def earliest_voicemail_time(logged_at: datetime) -> datetime:
+    """The last time reception closed before this voicemail was transcribed."""
+    d = logged_at.date() - timedelta(days=1)
+    while d.weekday() >= 5:
+        d -= timedelta(days=1)
+    return datetime.combine(d, RECEPTION_CLOSE)
+
+
 def stated_time(base: datetime, hhmm: str | None) -> datetime | None:
     if not hhmm:
         return None
@@ -90,7 +101,7 @@ def stated_time(base: datetime, hhmm: str | None) -> datetime | None:
     except ValueError:
         return None
     t = base.replace(hour=h, minute=m, second=0)
-    return t if t <= base else None  # a stated contact time after the message is not credible
+    return t if t <= base else t - timedelta(days=1)  # "texted me at 22:15", posted the next morning
 
 
 class PostingIndex:
@@ -148,11 +159,18 @@ def interpret(msg: Message, x: CalloutExtraction, emps: dict[str, Employee], bui
         ev.notes.append(f"notice measured from the time the manager says the worker contacted them "
                         f"({stated:%H:%M}); message posted {msg.posted_at:%H:%M}")
     elif msg.channel == "Voicemail" and msg.received_basis.startswith("log time"):
-        ev.alternate_received_at = stated
+        # it was left some time after reception last closed; the caller's stated time, if any, narrows it
+        ev.alternate_received_at = stated or earliest_voicemail_time(msg.posted_at)
         ev.notes.append("voicemail has no phone-system timestamp; notice time cannot be verified")
 
     base = (ev.received_at or msg.posted_at)
     days = resolve_days(x.days, base.date())
+    if ev.alternate_received_at and ev.alternate_received_at.date() != base.date():
+        other_days = resolve_days(x.days, ev.alternate_received_at.date())
+        if other_days != days:
+            ev.hold_reasons.append(
+                f"untimestamped voicemail: 'today/tomorrow' means {', '.join(map(str, days))} if left this morning, "
+                f"{', '.join(map(str, other_days))} if left after reception closed")
     midnight_ambiguous = base.time() < time(5, 0) and any(r.kind == "TOMORROW" for r in x.days)
 
     # who: name, then building and shift as filters
@@ -339,7 +357,9 @@ def code_events(events: list[AbsenceEvent], period: tuple[date, date]) -> None:
                     ev.hold_reasons.append(ev.coded.review_reason)
                     new_hold = True
                 elif ev.alternate_received_at:
-                    alt = code_absences(ent, [req(ev, ev.alternate_received_at)])[0]
+                    # same month, same balances used before it; only this absence's notice time changes
+                    alt_reqs = [req(o, ev.alternate_received_at if o is ev else o.received_at) for o in live]
+                    alt = {c.ref: c for c in code_absences(ent, alt_reqs)}[f"{ev.message.source}|{ev.message.ref}|{ev.date}"]
                     if alt.code != ev.coded.code:
                         ev.hold_reasons.append(
                             f"code depends on unverifiable voicemail time: {ev.coded.code} by log time "
