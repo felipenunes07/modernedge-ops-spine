@@ -174,3 +174,30 @@ def test_invoice_register_variants_quoted_commas_iso_dates_spelled_periods_and_d
         (date(2026, 10, 31), "Halcyon, LLC", "2026-10", "CONTRACT", Decimal("72400")),
         (date(2026, 10, 5), "Meridian", "2026-10", "COVERAGE", Decimal("461.78"))]
     assert sum(l.amount for l in lines) == register_total(INV_VARIANTS)
+
+
+AR_DAY_FIRST = """ENTITY|CUST_NO|CUST_NAME|DOC_TYPE|DOC_NO|APPLY_TO|DOC_DATE|DUE_DATE|AMOUNT
+NBS|C-1|M|INV|I-1||31/10/26|30/11/26|100.00
+NBS|C-1|M|INV|I-2||05/10/26|04/11/26|100.00
+"""
+
+
+def test_a_day_first_ar_report_is_read_day_first():
+    assert [(d.doc_date, d.due_date) for d in parse_ar_open(AR_DAY_FIRST)] == [
+        (date(2026, 10, 31), date(2026, 11, 30)), (date(2026, 10, 5), date(2026, 11, 4))]
+
+
+def test_an_unreadable_date_in_a_finance_report_is_reported_not_a_crash():
+    issues = []
+    docs = parse_ar_open(AR.replace("30-SEP-26", "sometime in Sept"), issues)
+    assert [d.doc_no for d in docs] == ["PMT-624621", "CM-NBS-40817"] and "NBS-39784" in issues[0]
+    issues = []
+    lines = parse_invoice_register("NBS", INV.replace("10/05/26", "5th Oct"), issues)
+    assert [l.invoice for l in lines] == ["NBS-40311", "CM-NBS-40817"] and "NBS-40314" in issues[0]
+
+
+def test_a_day_first_gl_and_an_unreadable_gl_date_neither_swap_nor_crash():
+    day_first_gl = GL.replace("10/04/26", "04/10/26").replace("11/01/26", "13/10/26")
+    assert [l.week_ending for l in parse_gl_labor("NBS", day_first_gl).lines] == [date(2026, 10, 4), date(2026, 10, 13)]
+    bad = parse_gl_labor("NBS", GL.replace("11/01/26", "99/99/26"))
+    assert len(bad.lines) == 1 and any("5200" in u for u in bad.unparsed)

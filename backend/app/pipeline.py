@@ -185,16 +185,20 @@ def process(s: Settings, snap: ApiSnapshot, reader, payroll, store=None) -> RunR
     invoice_lines, later_lines, ar_docs, gl_lines = [], [], [], []
     for ent in [e["entity_code"] for e in snap.entities]:
         inv_text = snap.reports[f"INV_REG/{ent}/{s.period}"]
-        lines = parse_invoice_register(ent, inv_text)
+        bad: list[str] = []
+        lines = parse_invoice_register(ent, inv_text, bad)
         total = register_total(inv_text)
         if total is not None and sum(l.amount for l in lines) != total:
             xlog.add(f"{ent}/INV_REG", ent, f"parsed lines {sum(l.amount for l in lines)} != report total {total}",
                      "lines used as parsed", 0.3)
         invoice_lines += lines
         if nxt := snap.reports.get(f"INV_REG/{ent}/{next_period(s.period)}"):
-            later_lines += parse_invoice_register(ent, nxt)
+            later_lines += parse_invoice_register(ent, nxt, bad)
         ar_text = snap.reports[f"AR_OPEN/{ent}/{s.period}"]
-        docs = parse_ar_open(ar_text)
+        docs = parse_ar_open(ar_text, bad)
+        for issue in bad:
+            xlog.add(f"{ent}/finance", issue.split(":")[0], f"report row could not be read: {issue}",
+                     "row left out; check the report", 0.0)
         if (n := ar_record_count(ar_text)) is not None and n != len(docs):
             xlog.add(f"{ent}/AR_OPEN", ent, f"parsed {len(docs)} records, report says {n}", "records used as parsed", 0.3)
         ar_docs += docs
