@@ -131,3 +131,14 @@ def rename_budget_header(d):
 @needs_sample
 def test_a_labor_budget_without_its_header_is_reported_and_the_run_finishes(tmp_path):
     assert "labor budget" in issues(run(tmp_path, rename_budget_header))
+
+
+@needs_sample
+def test_a_roster_without_a_sick_balance_holds_sick_absences_instead_of_coding_them_unpaid(tmp_path):
+    import re
+    res = run(tmp_path, edit("hr/hr_roster.csv",
+                             lambda t: re.sub(r",sick_days_remaining_\w+", "", t.split("\n", 1)[0]) + "\n" +
+                             "\n".join(",".join(l.split(",")[:14] + l.split(",")[15:]) for l in t.split("\n", 1)[1].splitlines())))
+    sick = [x for x in res.submissions if x.event.kind == "SICK"]
+    assert sick and all(x.event.held for x in sick)
+    assert "sick_days_remaining" in issues(res)

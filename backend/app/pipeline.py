@@ -30,7 +30,7 @@ from .llm import Llm, LlmUnavailable
 from .names import match_building
 from .payroll_writer import Audit, PayrollWriter, Submission, event_key
 from .resolve import build_employees, resolve_clients, resolve_departments, match_badges, match_payroll, match_workers, resolve_buildings
-from .sources import (read_callout_log_with_issues, read_chat_with_issues, read_labor_budget, read_punches,
+from .sources import (balances_for_period, read_callout_log_with_issues, read_chat_with_issues, read_labor_budget, read_punches,
                       read_roster)
 from .ties import tie_outs
 
@@ -184,6 +184,10 @@ def process(s: Settings, snap: ApiSnapshot, reader, payroll, store=None) -> RunR
     if not s.period:
         object.__setattr__(s, "period", derive_period(punches, read_callout_log_with_issues(s.data_dir)[0]))
     start, end = s.period_start, s.period_end
+    balance_issues: list[str] = []
+    roster = balances_for_period(roster, start, balance_issues)
+    for issue in balance_issues:
+        xlog.add("hr_roster.csv", "balances", issue, "applied as described", 0.5)
     log.info("period %s (%s to %s)", s.period, start, end)
     log_rows, log_issues = read_callout_log_with_issues(s.data_dir)
     chat, chat_issues = read_chat_with_issues(s.data_dir)

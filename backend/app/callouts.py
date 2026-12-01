@@ -383,6 +383,8 @@ def code_events(events: list[AbsenceEvent], period: tuple[date, date], accepted_
         if not ev.employee.employed_on(ev.date):
             ev.hold_reasons.append(f"{ev.employee.id} not employed on {ev.date}")
             continue
+        if ev.kind == "SICK" and ev.employee.hr.sick_days_remaining is None:
+            ev.hold_reasons.append(f"{ev.employee.id} has no sick balance in the roster; paid sick cannot be checked")
         if ev.employee.hr.hire_date is None:
             ev.hold_reasons.append(f"{ev.employee.id} has no hire date; paid-leave eligibility cannot be checked")
         if ev.employee.payroll_id is None:
@@ -393,7 +395,7 @@ def code_events(events: list[AbsenceEvent], period: tuple[date, date], accepted_
 
     for emp_events in by_emp.values():
         e = emp_events[0].employee
-        ent = Entitlement(e.hr.union_member, e.hr.employment_type, e.hire_date, e.hr.sick_days_remaining,
+        ent = Entitlement(e.hr.union_member, e.hr.employment_type, e.hire_date, e.hr.sick_days_remaining or 0,
                           e.hr.clinic_day_used)
 
         def req(ev, when):

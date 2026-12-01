@@ -3,7 +3,7 @@
 import csv
 import io
 import re
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from datetime import date, datetime, timedelta
 from decimal import Decimal
 from pathlib import Path
@@ -39,10 +39,11 @@ class RosterRow:
     hire_date: date
     status: str
     termination_date: date | None
-    sick_days_remaining: int
+    sick_days_remaining: int | None  # None: the roster has no balance column
     clinic_day_used: bool
     primary_language: str
     ref: str
+    balance_as_of: date | None = None  # from the column name, e.g. sick_days_remaining_2026_10_01
 
     @property
     def full_name(self) -> str:
@@ -79,6 +80,32 @@ ROSTER_REQUIRED = ("employee_id", "last_name", "first_name", "job_class", "union
 def _sniff(text: str) -> str:
     first = text.splitlines()[0] if text else ""
     return max(",;\t|", key=first.count)
+
+
+def _as_of(column: str | None) -> date | None:
+    m = re.search(r"(\d{4})_(\d{1,2})_(\d{1,2})$", column or "")
+    try:
+        return date(int(m[1]), int(m[2]), int(m[3])) if m else None
+    except ValueError:
+        return None
+
+
+SICK_DAYS_PER_YEAR = 10  # Article 14.3
+
+
+def balances_for_period(rows: list[RosterRow], period_start: date, issues: list[str]) -> list[RosterRow]:
+    """Balances are per calendar year (14.3, 14.4): a balance dated in an earlier year than the period is the
+    new year's full entitlement. A roster with no balance column is reported; its sick absences are held."""
+    if any(r.sick_days_remaining is None for r in rows):
+        issues.append("hr_roster.csv has no sick_days_remaining column: paid-sick eligibility cannot be checked")
+        return rows
+    stale = {r.balance_as_of for r in rows if r.balance_as_of and r.balance_as_of.year < period_start.year}
+    if not stale:
+        return rows
+    issues.append(f"sick and clinic balances are dated {min(stale)}, before {period_start.year}: "
+                  f"reset to the {period_start.year} entitlement ({SICK_DAYS_PER_YEAR} sick days, clinic day unused)")
+    return [replace(r, sick_days_remaining=SICK_DAYS_PER_YEAR, clinic_day_used=False)
+            if r.balance_as_of and r.balance_as_of.year < period_start.year else r for r in rows]
 
 
 def read_roster(data_dir: Path, issues: list[str] | None = None) -> list[RosterRow]:
@@ -121,10 +148,11 @@ def read_roster(data_dir: Path, issues: list[str] | None = None) -> list[RosterR
             hire_date=when(r["hire_date"]),
             status=r["status"].upper(),
             termination_date=when(r.get("termination_date")),
-            sick_days_remaining=_int(r[sick_col]) if sick_col else 0,
+            sick_days_remaining=_int(r[sick_col]) if sick_col else None,
             clinic_day_used=flag(r[clinic_col]) if clinic_col else False,
             primary_language=r.get("primary_language", ""),
             ref=f"hr_roster.csv:{i}",
+            balance_as_of=_as_of(sick_col),
         ))
     return out
 
