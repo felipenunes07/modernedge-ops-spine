@@ -163,9 +163,10 @@ def agreement_from_model(path, text, client, contractor, template, log, reader) 
 
 
 POST_CHANGE = re.compile(
-    r"Effective (?P<eff>[A-Z][a-z]+ \d{1,2}, \d{4}), the number of (?P<shift>day|night) posts at "
+    r"\beffective (?:as of |on |from )?(?P<eff>[a-z]+ \d{1,2}, \d{4}), the number of (?P<shift>day|night) posts at "
     r"(?P<building>.+?) stated in Schedule B is (?:increased|decreased|reduced|changed) "
-    r"from (?P<old>\d+) to (?P<new>\d+)"
+    r"from (?P<old>\d+) to (?P<new>\d+)",
+    re.I,
 )
 
 
@@ -203,8 +204,8 @@ def parse_amendment(path: Path, text: str, terms: list[BuildingTerms], log: Exce
             if c.field in ("DAY_POSTS", "NIGHT_POSTS") and c.new_value and eff:
                 model_posts.append(("POSTS", c.building, c.field.split("_")[0], _int_or(c.old_value, -1),
                                     _int_or(c.new_value, None), eff))
-            elif c.field == "MARKUP_PERCENT" and c.new_value and eff:
-                changes.append(("MARKUP", c.building, None, None, Decimal(re.sub(r"[^\d.]", "", c.new_value)) / 100, eff))
+            elif c.field == "MARKUP_PERCENT" and eff and (rate := markup_rate(c.new_value)) is not None:
+                changes.append(("MARKUP", c.building, None, None, rate, eff))
             else:
                 log.add(path.name, c.building, f"amendment clause not applied automatically: {c.clause[:160]}",
                         "review the amendment", 0.4)
@@ -252,9 +253,26 @@ def _parse_long_date(text: str | None) -> date | None:
         return None
 
 
+def markup_rate(text: str | None) -> Decimal | None:
+    """One plain rate: '14', '14%', '14.5%.' -> 0.14 / 0.145; '0.14' is already a fraction. Anything else ('12% to
+    14%', words, over 100%) is None, so the clause is reported for review instead of applied wrong."""
+    m = re.fullmatch(r"\s*(\d+(?:\.\d+)?)\s*%?\s*\.?\s*", text or "")
+    if not m:
+        return None
+    n = Decimal(m[1])
+    if n < 1:
+        return n
+    return n / 100 if n <= 100 else None
+
+
 def amendment_order(text: str) -> date:
-    m = re.search(r"Effective ([A-Z][a-z]+ \d{1,2}, \d{4})", _flat(text))
-    return _long_date(m.group(1)) if m else date.max
+    m = re.search(r"\beffective\s+(?:as\s+of\s+|on\s+|from\s+)?([A-Za-z]+\s+\d{1,2},?\s+\d{4})", _flat(text), re.I)
+    if not m:
+        return date.max
+    try:
+        return datetime.strptime(re.sub(r",?\s+", " ", m.group(1)).title(), "%B %d %Y").date()
+    except ValueError:
+        return date.max
 
 
 @dataclass

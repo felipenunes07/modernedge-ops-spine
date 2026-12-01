@@ -1,4 +1,5 @@
 import os
+import re
 from dataclasses import dataclass, field
 from datetime import date
 from pathlib import Path
@@ -40,6 +41,9 @@ class Settings:
         if self.period:  # 'Oct 2026', '10/2026', '202610' -> '2026-10'
             from .finance_reports import norm_period
             object.__setattr__(self, "period", norm_period(self.period))
+            m = re.fullmatch(r"(\d{4})-(\d{2})", self.period)
+            if not (m and 1 <= int(m[2]) <= 12):
+                raise ValueError(f"PERIOD must be a month as YYYY-MM (e.g. 2026-10), got {self.period!r}")
 
     @property
     def period_start(self) -> date:

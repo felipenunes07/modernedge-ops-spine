@@ -126,3 +126,48 @@ def test_a_permanent_post_change_raises_no_temporary_flag():
                                    "Building stated in Schedule B is increased from 7 to 9.", t, log, None)
     assert t[0].posts_on(date(2026, 10, 2)) == (3, 9)
     assert not any("temporary" in r.issue.lower() for r in log.rows)
+
+
+def _markup_amendment(new_value):
+    t = corlett()
+    log = ExceptionLog()
+    reader = Reader(amendment=AmendmentExtraction(changes=[AmendmentChange(
+        building="Corlett Building", field="MARKUP_PERCENT", old_value="12", new_value=new_value,
+        effective_date="2026-10-16", clause="the mark-up is changed")]))
+    parse_amendment(Path("a.pdf"), "AMENDMENT NO. 3 Effective October 16, 2026, the mark-up for Corlett Building "
+                                   "is changed.", t, log, reader)
+    return t[0].markup_on(date(2026, 10, 20)), [r.issue for r in log.rows]
+
+
+@pytest.mark.parametrize("value, expected", [("14", Decimal("0.14")), ("14%", Decimal("0.14")),
+                                             ("14.5%.", Decimal("0.145")), ("0.14", Decimal("0.14"))])
+def test_a_markup_the_model_writes_several_ways_is_read_as_one_rate(value, expected):
+    assert _markup_amendment(value)[0] == expected
+
+
+@pytest.mark.parametrize("value", ["12% to 14%", "fourteen percent", "", "140"])
+def test_a_markup_that_is_not_one_plain_rate_is_reported_not_applied(value):
+    markup, issues = _markup_amendment(value)
+    assert markup == Decimal("0.12") and any("not applied automatically" in i for i in issues)
+
+
+def test_amendments_written_with_a_lowercase_effective_clause_are_ordered_by_their_date():
+    from app.contracts import amendment_order
+    assert amendment_order("This amendment is effective as of September 1, 2026.") == date(2026, 9, 1)
+    assert amendment_order("EFFECTIVE OCTOBER 5, 2026 the posts change") == date(2026, 10, 5)
+
+
+@pytest.mark.parametrize("period", ["2026-13", "13/2026", "garbage"])
+def test_a_bad_period_says_what_is_expected(period):
+    from app.config import Settings
+    with pytest.raises(ValueError, match="PERIOD must be"):
+        Settings(period=period)
+
+
+def test_a_lowercase_effective_as_of_post_change_is_read_by_the_parser():
+    t = corlett()
+    log = ExceptionLog()
+    parse_amendment(Path("a.pdf"), "AMENDMENT NO. 2 This amendment is effective as of September 1, 2026, the number of "
+                                   "night posts at Corlett Building stated in Schedule B is increased from 7 to 8.",
+                    t, log, None)
+    assert t[0].posts_on(date(2026, 9, 2)) == (3, 8) and log.rows == []
