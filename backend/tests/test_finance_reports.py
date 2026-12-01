@@ -139,3 +139,38 @@ def test_a_gl_row_that_starts_but_never_finishes_is_reported_not_dropped():
     text = GL.replace("410   5200", "410   5250  SOMETHING CUT OFF\n410   5200")
     rep = parse_gl_labor("NBS", text)
     assert any("5250" in u for u in rep.unparsed)
+
+
+AR_VARIANTS = """ENTITY|CUST_NO|CUST_NAME|DOC_TYPE|DOC_NO|APPLY_TO|DOC_DATE|DUE_DATE|AMOUNT
+NBS|C-1002|Meridian|inv|NBS-39784||09/30/2026|10/30/2026|127,049
+NBS|C-1002|Meridian|Payment|PMT-1|nbs-39784|27-OCT-26||$76,229.99 CR
+NBS|C-1002|Meridian|Debit Memo|DM-1||2026-10-15|2026-11-14|500.00
+NBS|C-1003|Smith & Sons|INV|NBS-1||01-OCT-26|31-OCT-26|(25.00)
+*** END OF REPORT *** 4 RECORDS AS OF 31-OCT-26
+"""
+
+INV_VARIANTS = """NORTHGATE BUILDING SERVICES LLC
+INVOICE REGISTER     PERIOD: 2026-10
+
+Invoice,Inv Date,Cust No,Customer,Svc Period,Site,Ln,Type,Svc Date,Description,Amount
+NBS-1,2026-10-31,C-1001,"Halcyon, LLC",Oct 2026,Halcyon Twr,1,contract,,Contract cleaning,72400
+NBS-2,10/05/26,C-1002,Meridian,10/2026,Meridian 1,1,COVERAGE,10/02/26,"Coverage 10/02 Night, ref P-1002-001",$461.78
+,,,,,,,,,REPORT TOTAL,"72,861.78"
+"""
+
+
+def test_ar_variants_lowercase_and_spelled_types_mixed_dates_cr_and_whole_dollars():
+    docs = parse_ar_open(AR_VARIANTS)
+    assert [(d.doc_type, d.doc_date, d.due_date, d.amount) for d in docs] == [
+        ("INV", date(2026, 9, 30), date(2026, 10, 30), Decimal("127049")),
+        ("PMT", date(2026, 10, 27), None, Decimal("-76229.99")),
+        ("DM", date(2026, 10, 15), date(2026, 11, 14), Decimal("500.00")),
+        ("INV", date(2026, 10, 1), date(2026, 10, 31), Decimal("-25.00"))]
+
+
+def test_invoice_register_variants_quoted_commas_iso_dates_spelled_periods_and_dollar_signs():
+    lines = parse_invoice_register("NBS", INV_VARIANTS)
+    assert [(l.invoice_date, l.customer, l.service_period, l.type, l.amount) for l in lines] == [
+        (date(2026, 10, 31), "Halcyon, LLC", "2026-10", "CONTRACT", Decimal("72400")),
+        (date(2026, 10, 5), "Meridian", "2026-10", "COVERAGE", Decimal("461.78"))]
+    assert sum(l.amount for l in lines) == register_total(INV_VARIANTS)
