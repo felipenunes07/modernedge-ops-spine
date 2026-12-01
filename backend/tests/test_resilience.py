@@ -69,30 +69,23 @@ def test_a_missing_or_damaged_input_is_reported_and_the_run_finishes(tmp_path, d
 
 
 @needs_sample
-@pytest.mark.parametrize("provider_down", [False, True])
-def test_unreadable_message_is_held_or_provider_failure_stops_publication(tmp_path, provider_down):
-    from app.llm import LlmUnavailable, ModelServiceUnavailable
+def test_an_unreadable_message_is_held_and_the_others_are_written(tmp_path):
+    from app.llm import LlmUnavailable
 
     class Reader(FixtureReader):
         def callout(self, message):
             if message.source == "reception_log" and message.ref == "2":
-                if provider_down:
-                    raise ModelServiceUnavailable("provider offline")
                 raise LlmUnavailable("invalid extraction")
             return super().callout(message)
 
     s = Settings(data_dir=DATA, output_dir=tmp_path, period="2026-10", payroll_mode="live")
     payroll = FakePayroll([])
-    if provider_down:
-        with pytest.raises(ModelServiceUnavailable):
-            process(s, ApiSnapshot.load(SNAP), Reader(), payroll)
-        assert not payroll.subs and not (tmp_path / "payroll_submissions.csv").exists()
-    else:
-        res = process(s, ApiSnapshot.load(SNAP), Reader(), payroll)
-        held = next(x for x in res.submissions
-                    if x.event.message.source == "reception_log" and x.event.message.ref == "2")
-        assert held.decision == "held_for_review" and "invalid extraction" in held.reason
-        assert held.event.employee is None and not held.submission_id
+    res = process(s, ApiSnapshot.load(SNAP), Reader(), payroll)
+    held = next(x for x in res.submissions
+                if x.event.message.source == "reception_log" and x.event.message.ref == "2")
+    assert held.decision == "held_for_review" and "invalid extraction" in held.reason
+    assert held.event.employee is None and not held.submission_id
+    assert payroll.subs  # a single unreadable message is not an outage (tests/test_degraded_runs.py covers that)
 
 
 def run_with_snapshot(tmp_path, damage_snapshot):

@@ -16,6 +16,7 @@ from pathlib import Path
 from tempfile import TemporaryDirectory
 
 from . import callouts as co
+from .callouts import message_digest
 from . import run_events as observe
 from .run_operations import OUTPUTS
 from .absence_rules import CodedAbsence
@@ -211,7 +212,29 @@ def _read_report(parse, ent: str, text: str, bad: list[str], xlog, kind: str, pe
         return []
 
 
+class OutageWatch:
+    """Passes every model read through and remembers the first provider failure, wherever it was caught."""
+
+    def __init__(self, reader):
+        self._reader = reader
+        self.outage: str | None = None
+
+    def __getattr__(self, name):
+        attr = getattr(self._reader, name)
+        if not callable(attr):
+            return attr
+
+        def read(*args, **kwargs):
+            try:
+                return attr(*args, **kwargs)
+            except ModelServiceUnavailable as e:
+                self.outage = self.outage or str(e)
+                raise
+        return read
+
+
 def process(s: Settings, snap: ApiSnapshot, reader, payroll, store=None) -> RunResult:
+    reader = OutageWatch(reader)
     xlog = ExceptionLog()
     out = s.output_dir
     out.mkdir(parents=True, exist_ok=True)
@@ -260,8 +283,6 @@ def process(s: Settings, snap: ApiSnapshot, reader, payroll, store=None) -> RunR
         try:
             pafs.append((path.name, reader.paf(path)))
             observe.input_record(path, "PDF · personnel action form", 1, 0)
-        except ModelServiceUnavailable:
-            raise
         except LlmUnavailable as e:
             observe.input_record(path, "PDF · personnel action form", 0, 1, [str(e)])
             xlog.add(f"personnel_action_forms/{path.name}", path.name, f"scanned form could not be read: {e}",
@@ -341,12 +362,12 @@ def process(s: Settings, snap: ApiSnapshot, reader, payroll, store=None) -> RunR
     for m in messages:
         try:
             x = reader.callout(m)
-        except ModelServiceUnavailable:
-            raise
         except LlmUnavailable as e:
+            why = (f"model service unavailable: {e}; rerun when the model is reachable"
+                   if isinstance(e, ModelServiceUnavailable) else f"message could not be read: {e}")
             events.append(co.AbsenceEvent(message=m, extraction=None, employee=None, date=None, shift=None,
                                           kind=None, received_at=m.received_at, confidence=0.0,
-                                          hold_reasons=[f"message could not be read: {e}"]))
+                                          hold_reasons=[why]))
             continue
         ev = co.interpret(m, x, emps, buildings, postings_idx, s.review_threshold)
         if ev is None:
@@ -362,6 +383,16 @@ def process(s: Settings, snap: ApiSnapshot, reader, payroll, store=None) -> RunR
     events = co.dedupe(events, xlog)
     apply_reviews(events, store.review_decisions() if store else {}, payroll_codes)
     co.code_events(events, (start, end), payroll_codes, {n: b.timezone for n, b in buildings.items()})
+
+    if reader.outage:
+        # Balances and roster changes depend on records the model could not read, so no code is final this run.
+        for ev in events:
+            if not ev.rejected and not ev.held:
+                ev.hold_reasons.append(f"not written: the model service failed earlier in this run "
+                                       f"({reader.outage}); rerun to write it")
+        xlog.add("model", "service", f"model service unavailable: {reader.outage}",
+                 "records it could not read are listed as exceptions; no absence written to payroll this run; "
+                 "call-out figures leave out unread messages; rerun when the model is reachable", 0.0)
 
     # ---------------------------------------------------------------- payroll
     observe.stage("Reconcile payroll submissions")
@@ -381,7 +412,7 @@ def process(s: Settings, snap: ApiSnapshot, reader, payroll, store=None) -> RunR
         sub = Submission(ev, event_key(ev), "written", reason=ev.coded.rule)
         writer.write(sub)
         subs.append(sub)
-    if not writer.dry_run:
+    if not writer.dry_run and not reader.outage:
         orphans = writer.reconcile(subs)
         if orphans is None:
             xlog.add("payroll", "reconciliation", "payroll could not be read after writing",
@@ -449,10 +480,11 @@ def publish_outputs(result, store):
 
 
 def apply_reviews(events, reviews: dict, payroll_codes: set[str]) -> None:
-    """Re-apply review decisions, keyed by (source, ref, date, employee): two chat messages can share a timestamp."""
+    """Re-apply review decisions, keyed by (source, ref, date, employee, message text): two chat messages can share a
+    timestamp, and another dataset can reuse a row number, date and employee ID for a different call."""
     for ev in events:
         key = (ev.message.source, ev.message.ref, ev.date.isoformat() if ev.date else "",
-               ev.employee.id if ev.employee else "")
+               ev.employee.id if ev.employee else "", message_digest(ev.message.text))
         decision = reviews.get(key)
         if not decision:
             continue

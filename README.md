@@ -25,7 +25,9 @@ The `pipeline` service runs once and writes `./output`. Then the interface is at
 | `PAYROLL_MODE` | `live` | `dry-run` decides everything and writes nothing to payroll |
 | `PERIOD` | derived from the time clock | Reporting month, `YYYY-MM` |
 
-A fresh extraction needs a working model key. A missing credential or failed provider request stops the pipeline before payroll writes and output publication. An individual message that the model declines or cannot validate goes to review with its source reference.
+A fresh extraction needs a working model key. If the key is missing or the provider fails after the SDK's retries, the run still publishes every output file but writes nothing to payroll. Every absence is held with the reason, the outage is the first `model` row in `exceptions.csv`, and running again once the model is reachable writes them. Sick and clinic balances depend on every absence of the employee, so a partial write could spend the same day twice. That is why it writes none. An individual message that the model declines or cannot validate goes to review with its source reference, and the rest are written.
+
+A review decision is stored with a fingerprint of the message text it was taken on. It is applied again only to that same message, so a decision taken on one dataset never reaches a different call that shares the row number, date and employee ID.
 
 A run reads every input fresh. Running it again converges: it writes nothing new to payroll, and it rebuilds `./output` and the database from the sources.
 

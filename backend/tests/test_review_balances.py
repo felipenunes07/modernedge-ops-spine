@@ -8,7 +8,7 @@ from psycopg.rows import dict_row
 from psycopg.types.json import Jsonb
 
 from app.absence_rules import review_balance_problem
-from app.callouts import code_events
+from app.callouts import code_events, message_digest
 from app.config import Settings
 from app.pipeline import ApiSnapshot, apply_reviews, process
 from app.sources import read_roster
@@ -25,7 +25,7 @@ def test_automated_codes_use_only_uncommitted_balances(kind, approved_code, late
     e = emp(sick=1)
     a = event(e, date(2026,10,5), kind, ref="early", held=True)
     b = event(e, date(2026,10,6), later_kind, ref="late")
-    decisions = {(a.message.source, a.message.ref, str(a.date), e.id):
+    decisions = {(a.message.source, a.message.ref, str(a.date), e.id, message_digest(a.message.text)):
                  {"action":"approve","code":approved_code,"note":"reviewed"}}
     accepted = {"SKP","SKU","PER","CLN"}
     apply_reviews([b,a], decisions, accepted)
@@ -81,11 +81,11 @@ def test_review_balance_includes_later_and_pending_entries(scratch_db_url):
 
 def test_failed_approvals_do_not_replace_prior_effective_review(scratch_db_url):
     store=Store(scratch_db_url)
-    key=("test","unsuccessful-review","2026-10-12","E-FAIL")
+    key=("test","unsuccessful-review","2026-10-12","E-FAIL",message_digest("the call"))
     def record(action,code,note,result):
         with psycopg.connect(scratch_db_url) as conn:
-            conn.execute("INSERT INTO review_action(source,source_ref,date,employee_id,action,code,note,result) "
-                         "VALUES (%s,%s,%s,%s,%s,%s,%s,%s)",[*key,action,code,note,result])
+            conn.execute("INSERT INTO review_action(source,source_ref,date,employee_id,message_sha,action,code,note,result) "
+                         "VALUES (%s,%s,%s,%s,%s,%s,%s,%s,%s)",[*key,action,code,note,result])
     record("approve","SKP","upstream conflict","held_for_review (payroll refused)")
     assert key not in store.review_decisions()
     record("reject",None,"operator rejected","not written")
@@ -109,9 +109,10 @@ def test_rejection_survives_a_clean_reread_and_scored_csv(tmp_path,scratch_db_ur
     original=publish()
     target=next(x.event for x in original.submissions if x.decision=="written" and x.event.coded.code=="SKP")
     with psycopg.connect(scratch_db_url) as conn:
-        conn.execute("INSERT INTO review_action (source,source_ref,date,employee_id,action,note,result) "
-                     "VALUES (%s,%s,%s,%s,'reject','not an absence','not written')",
-                     [target.message.source,target.message.ref,target.date,target.employee.id])
+        conn.execute("INSERT INTO review_action (source,source_ref,date,employee_id,message_sha,action,note,result) "
+                     "VALUES (%s,%s,%s,%s,%s,'reject','not an absence','not written')",
+                     [target.message.source,target.message.ref,target.date,target.employee.id,
+                      message_digest(target.message.text)])
     result=publish()
     assert not payroll.subs
     with psycopg.connect(scratch_db_url) as conn:

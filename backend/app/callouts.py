@@ -4,6 +4,7 @@ The LLM reads each message (extraction.py). Everything after that is determinist
 message means, who the worker is, how much notice they gave, and the payroll code.
 """
 
+import hashlib
 from collections import defaultdict
 from dataclasses import dataclass, field
 from datetime import date, datetime, time, timedelta, timezone
@@ -19,6 +20,11 @@ SHIFT_START = {"DAY": time(7, 0), "NIGHT": time(16, 0)}
 WEEKDAYS = ["MON", "TUE", "WED", "THU", "FRI", "SAT", "SUN"]
 KIND_MAP = {"SICK": "SICK", "CLINIC": "CLINIC", "BEREAVEMENT": "BEREAVEMENT", "JURY": "JURY",
             "FAMILY_EMERGENCY": "FAMILY_EMERGENCY", "PERSONAL": "PERSONAL"}
+
+
+def message_digest(text: str | None) -> str:
+    """Fingerprint of a message's words: binds a review decision to the message the reviewer read."""
+    return hashlib.sha256((text or "").strip().encode()).hexdigest()[:16]
 
 
 @dataclass

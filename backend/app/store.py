@@ -77,6 +77,7 @@ ALTER TABLE coverage ADD COLUMN IF NOT EXISTS backup_note text;
 ALTER TABLE absence ADD COLUMN IF NOT EXISTS notice_scenarios jsonb;
 ALTER TABLE ar_bucket ADD COLUMN IF NOT EXISTS refs jsonb;
 ALTER TABLE review_action ADD COLUMN IF NOT EXISTS employee_id text;
+ALTER TABLE review_action ADD COLUMN IF NOT EXISTS message_sha text;
 CREATE INDEX IF NOT EXISTS shift_roster_idx ON shift_roster (building, date, shift);
 DO $$ BEGIN
   IF NOT EXISTS (SELECT FROM pg_roles WHERE rolname = 'spine_reader') THEN CREATE ROLE spine_reader NOLOGIN; END IF;
@@ -110,15 +111,17 @@ class Store:
     def connect(self):
         return psycopg.connect(self.url, autocommit=False)
 
-    def review_decisions(self) -> dict[tuple[str, str, str, str], dict]:
-        """The latest review decision per absence (source, source_ref, date, employee), re-applied by every run."""
+    def review_decisions(self) -> dict[tuple[str, str, str, str, str], dict]:
+        """The latest review decision per absence (source, source_ref, date, employee, message digest), re-applied by
+        every run. A decision recorded without the message digest cannot be matched to a message and is not applied."""
         with self.connect() as c:
-            rows = c.execute("SELECT DISTINCT ON (source, source_ref, date, employee_id) source, source_ref, date, "
-                             "coalesce(employee_id, ''), action, code, note FROM review_action "
-                             "WHERE action = 'reject' OR (action = 'approve' AND split_part(result, ' ', 1) = 'written' "
-                             "AND NOT starts_with(result, 'written (payroll rejected:')) "
-                             "ORDER BY source, source_ref, date, employee_id, at DESC, id DESC").fetchall()
-        return {(r[0], r[1], r[2].isoformat() if r[2] else "", r[3]): {"action": r[4], "code": r[5], "note": r[6]}
+            rows = c.execute("SELECT DISTINCT ON (source, source_ref, date, employee_id, message_sha) source, source_ref, "
+                             "date, coalesce(employee_id, ''), message_sha, action, code, note FROM review_action "
+                             "WHERE message_sha IS NOT NULL AND (action = 'reject' OR (action = 'approve' "
+                             "AND split_part(result, ' ', 1) = 'written' "
+                             "AND NOT starts_with(result, 'written (payroll rejected:'))) "
+                             "ORDER BY source, source_ref, date, employee_id, message_sha, at DESC, id DESC").fetchall()
+        return {(r[0], r[1], r[2].isoformat() if r[2] else "", r[3], r[4]): {"action": r[5], "code": r[6], "note": r[7]}
                 for r in rows}
 
     def audit(self, rec: dict) -> None:

@@ -18,11 +18,10 @@ def main() -> None:
         if s.database_url:
             from .store import Store
             store = Store(s.database_url)
-        from .llm import ModelServiceUnavailable
-        try:
-            res = run(s, store)
-        except ModelServiceUnavailable as e:
-            raise SystemExit(f"Pipeline stopped before payroll and output publication: {e}") from None
+        res = run(s, store)
+        outage = next((r.issue for r in res.exceptions.rows if r.source == "model"), None)
+        if outage:
+            logging.error("%s: every absence held, nothing written to payroll; rerun when the model is reachable", outage)
         written = sum(1 for x in res.submissions if x.decision == "written")
         held = len(res.submissions) - written
         logging.info("done: %d absences written, %d held, %d exceptions", written, held, len(res.exceptions.rows))

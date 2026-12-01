@@ -7,7 +7,7 @@ from types import SimpleNamespace
 import pytest
 
 from app.absence_rules import CodedAbsence
-from app.callouts import AbsenceEvent, Message, PostingIndex, code_events, interpret, resolve_days
+from app.callouts import AbsenceEvent, Message, PostingIndex, code_events, interpret, message_digest, resolve_days
 from app.exceptions import ExceptionLog
 from app.extraction import DayReference
 from app.payroll_writer import Audit, PayrollWriter, Submission, event_key
@@ -71,7 +71,8 @@ def test_review_decisions_are_matched_per_employee():
     susan, andre = emp("E1", 10001), emp("E2", 10002)
     a = event(susan, date(2026, 10, 28), ref="2026-10-28 09:05:00", held=True)
     b = event(andre, date(2026, 10, 28), ref="2026-10-28 09:05:00", held=True)
-    reviews = {("area_manager_chat", "2026-10-28 09:05:00", "2026-10-28", "E1"): {"action": "approve", "code": "SKP", "note": "Susan"}}
+    reviews = {("area_manager_chat", "2026-10-28 09:05:00", "2026-10-28", "E1", message_digest(a.message.text)):
+               {"action": "approve", "code": "SKP", "note": "Susan"}}
     apply_reviews([a, b], reviews, {"SKP"})
     assert (a.held, b.held) == (False, True)
 
@@ -179,7 +180,8 @@ def test_january_shifts_before_the_first_full_week_use_last_years_rate():
 def test_an_absence_rejected_in_review_is_not_counted_as_a_call_out():
     from app.pipeline import apply_reviews
     a = event(emp(), date(2026, 10, 19), ref="31", source="reception_log", held=True)
-    apply_reviews([a], {("reception_log", "31", "2026-10-19", "E1"): {"action": "reject", "code": None, "note": "not an absence"}}, {"SKP"})
+    apply_reviews([a], {("reception_log", "31", "2026-10-19", "E1", message_digest(a.message.text)):
+                        {"action": "reject", "code": None, "note": "not an absence"}}, {"SKP"})
     assert a.rejected and a.held
 
 

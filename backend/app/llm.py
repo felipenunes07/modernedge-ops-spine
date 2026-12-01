@@ -27,7 +27,7 @@ class LlmUnavailable(RuntimeError):
 
 
 class ModelServiceUnavailable(LlmUnavailable):
-    """A missing credential or failed provider request invalidates the run."""
+    """A missing credential or failed provider request: the record is held, and the run writes nothing to payroll."""
 
 
 def strict_schema(model: type[BaseModel]) -> dict:
@@ -65,6 +65,7 @@ class Llm:
         self.client = anthropic.Anthropic(api_key=s.anthropic_api_key, max_retries=4,
             http_client=anthropic.DefaultHttpxClient(event_hooks={"request": [_sdk_attempt]})) if s.anthropic_api_key else None
         self.calls = 0
+        self.outage: str | None = None
 
     def _key(self, *parts) -> str:
         h = hashlib.sha256()
@@ -82,6 +83,9 @@ class Llm:
             return parsed
         if self.client is None:
             raise ModelServiceUnavailable("ANTHROPIC_API_KEY is required for uncached inputs")
+        if self.outage:
+            # the SDK already retried; waiting out its backoff again for every remaining record only delays the run
+            raise ModelServiceUnavailable(f"{self.outage} (earlier in this run)")
 
         last_error = None
         for _attempt in range(3):
@@ -92,7 +96,8 @@ class Llm:
             try:
                 resp = self._create(schema, system, content)
             except anthropic.APIError as e:
-                raise ModelServiceUnavailable(f"model API error: {type(e).__name__}") from e
+                self.outage = f"model API error: {type(e).__name__}"
+                raise ModelServiceUnavailable(self.outage) from e
             if resp.stop_reason == "refusal":
                 raise LlmUnavailable("model declined the request")
             text = next((b.text for b in resp.content if b.type == "text"), "")

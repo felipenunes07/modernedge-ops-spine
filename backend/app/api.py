@@ -20,6 +20,7 @@ from .run_control import router as runs_router
 from .run_operations import Busy, acquire
 from .coverage import stored_calculation
 from .absence_rules import elapsed, review_balance_problem
+from .callouts import message_digest
 from .clients import PayrollClient
 from .config import Settings
 from .payroll_writer import Audit, PayrollWriter, Submission, absence_key
@@ -257,9 +258,10 @@ def _decide(conn, a: dict, body: ReviewDecision):
 
 
 def _record(c, a, action, code, note, submission_id, result):
-    c.execute("INSERT INTO review_action (source, source_ref, date, employee_id, action, code, note, submission_id, "
-              "result) VALUES (%s,%s,%s,%s,%s,%s,%s,%s,%s)",
-              [a["source"], a["source_ref"], a["date"], a["employee_id"] or "", action, code, note, submission_id, result])
+    c.execute("INSERT INTO review_action (source, source_ref, date, employee_id, message_sha, action, code, note, "
+              "submission_id, result) VALUES (%s,%s,%s,%s,%s,%s,%s,%s,%s,%s)",
+              [a["source"], a["source_ref"], a["date"], a["employee_id"] or "", message_digest(a["message"]), action,
+               code, note, submission_id, result])
 
 
 def _set(c, absence_id, decision, submission_id, final_status, reason, code=None):
