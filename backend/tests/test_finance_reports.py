@@ -101,3 +101,41 @@ def test_schedule_b_building_names_may_start_with_a_digit():
     terms = parse_agreement(Path("x.pdf"), text, ExceptionLog())
     assert [(t.name, t.day_posts, t.night_posts, t.pricing) for t in terms] == [
         ("100 Main Street", 2, 5, "FIXED"), ("Tower 2", 3, 8, "COST_PLUS")]
+
+
+GL_VARIANTS = """
+                   NORTHGATE BUILDING SERVICES LLC                    PAGE   1
+PERIOD 2026-10
+DEPT  ACCT  ACCOUNT NAME                        WK ENDING           AMOUNT
+----  ----  ----------------------------------  ----------  --------------
+410   5100  WAGES - STRAIGHT TIME               10/04/2026        4,491.20
+410   5150  WAGES - OVERTIME AND
+            HOLIDAY PREMIUM                     10/11/26            812.40
+410   5300  WORKERS COMP ADJUSTMENT             10/18/26           (120.00)
+410   5310  ACCRUAL REVERSAL                    10/25/26            50.00-
+            DEPT 410 TOTAL                                        5,133.60
+
+                   NORTHGATE BUILDING SERVICES LLC                    PAGE   2
+PERIOD 2026-10
+DEPT  ACCT  ACCOUNT NAME                        WK ENDING           AMOUNT
+----  ----  ----------------------------------  ----------  --------------
+0420  5100  WAGES - STRAIGHT TIME               11/01/26          1000
+            DEPT 0420 TOTAL                                       1,000.00
+
+            ENTITY TOTAL                                          6,133.60
+"""
+
+
+def test_gl_variants_wrapped_names_negatives_page_breaks_and_whole_dollar_amounts():
+    rep = parse_gl_labor("NBS", GL_VARIANTS)
+    assert [(l.dept, l.account, l.amount) for l in rep.lines] == [
+        ("410", "5100", Decimal("4491.20")), ("410", "5150", Decimal("812.40")),
+        ("410", "5300", Decimal("-120.00")), ("410", "5310", Decimal("-50.00")), ("420", "5100", Decimal("1000"))]
+    assert rep.lines[1].account_name == "WAGES - OVERTIME AND HOLIDAY PREMIUM"
+    assert sum(l.amount for l in rep.lines) == rep.entity_total and rep.unparsed == []
+
+
+def test_a_gl_row_that_starts_but_never_finishes_is_reported_not_dropped():
+    text = GL.replace("410   5200", "410   5250  SOMETHING CUT OFF\n410   5200")
+    rep = parse_gl_labor("NBS", text)
+    assert any("5250" in u for u in rep.unparsed)

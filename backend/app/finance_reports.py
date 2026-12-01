@@ -190,11 +190,12 @@ class GlLine:
 
 
 _AMOUNT = r"\(?-?\$?[\d,]+\.\d{2}\)?-?(?:\s?(?:CR|DR))?"
+_GL_AMOUNT = r"\(?-?\$?\d[\d,]*(?:\.\d{2})?\)?-?(?:\s?(?:CR|DR))?"  # a ledger row may print whole dollars
 GL_ROW = re.compile(
     r"^\s*(?P<dept>[0-9A-Z]{2,8})\s+(?P<acct>\d{3,})\s+(?P<name>.+?)\s+(?P<wk>\d{1,2}/\d{1,2}/\d{2,4})"
-    r"(?:\s+[\d.,]+)*?\s+(?P<amt>" + _AMOUNT + r")\s*$")
+    r"(?:\s+[\d.,]+)*?\s+(?P<amt>" + _GL_AMOUNT + r")\s*$")
 GL_ROW_HEAD = re.compile(r"^\s*(?P<dept>[0-9A-Z]{2,8})\s+(?P<acct>\d{3,})\s+(?P<name>\S.*?)\s*$")  # name wraps
-GL_ROW_TAIL = re.compile(r"^\s+(?P<name>\S.*?)\s+(?P<wk>\d{1,2}/\d{1,2}/\d{2,4})(?:\s+[\d.,]+)*?\s+(?P<amt>" + _AMOUNT + r")\s*$")
+GL_ROW_TAIL = re.compile(r"^\s+(?P<name>\S.*?)\s+(?P<wk>\d{1,2}/\d{1,2}/\d{2,4})(?:\s+[\d.,]+)*?\s+(?P<amt>" + _GL_AMOUNT + r")\s*$")
 GL_DEPT_TOTAL = re.compile(r"^\s*DEPT\s+(?P<dept>[0-9A-Z]+)\s+TOTAL\s+(?P<amt>" + _AMOUNT + r")\s*$")
 GL_ENTITY_TOTAL = re.compile(r"^\s*ENTITY TOTAL\s+(?P<amt>" + _AMOUNT + r")\s*$")
 
@@ -217,6 +218,9 @@ def parse_gl_labor(entity: str, text: str) -> GlReport:
     lines, dept_totals, entity_total, unparsed = [], {}, None, []
     pending = None
     for raw in text.splitlines():
+        if pending and not GL_ROW_TAIL.match(raw):  # a wrapped row whose second half never came
+            unparsed.append(pending[3])
+            pending = None
         if m := GL_DEPT_TOTAL.match(raw):
             dept_totals[_dept(m["dept"])] = money(m["amt"])
         elif m := GL_ENTITY_TOTAL.match(raw):
@@ -227,11 +231,13 @@ def parse_gl_labor(entity: str, text: str) -> GlReport:
                 continue
             lines.append(GlLine(entity, _dept(m["dept"]), m["acct"], m["name"].strip(), us_date(m["wk"]), money(m["amt"])))
         elif pending and (m := GL_ROW_TAIL.match(raw)):
-            dept, acct, name = pending
+            dept, acct, name, _ = pending
             lines.append(GlLine(entity, dept, acct, f"{name} {m['name'].strip()}", us_date(m["wk"]), money(m["amt"])))
             pending = None
         elif (m := GL_ROW_HEAD.match(raw)) and not re.search(_AMOUNT + r"\s*$", raw) and m["dept"] != "DEPT":
-            pending = (_dept(m["dept"]), m["acct"], m["name"].rstrip(" -"))
+            pending = (_dept(m["dept"]), m["acct"], m["name"].rstrip(" -"), raw.strip())
         elif re.search(r"\d", raw) and re.search(_AMOUNT + r"\s*$", raw) and not re.search(r"PAGE|TOTAL", raw.upper()):
             unparsed.append(raw.strip())
+    if pending:
+        unparsed.append(pending[3])
     return GlReport(lines, dept_totals, entity_total, unparsed)
