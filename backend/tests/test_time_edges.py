@@ -291,3 +291,23 @@ def test_notice_across_the_spring_forward_night_is_counted_in_real_hours():
     # the same wall times on an ordinary Sunday
     plain = datetime(2026, 3, 15, 7, 0)
     assert has_notice(AbsenceRequest("r", "SICK", plain.date(), datetime(2026, 3, 15, 2, 59), plain)) is True
+
+
+@pytest.mark.parametrize("text, read_at, expected", [
+    ("12/31 23:50", datetime(2027, 1, 1, 0, 10), datetime(2026, 12, 31, 23, 50)),  # left before midnight, read after
+    ("12/31 06:00", datetime(2027, 1, 2, 9, 0), datetime(2026, 12, 31, 6, 0)),
+    ("02/29 07:00", datetime(2028, 3, 1, 8, 0), datetime(2028, 2, 29, 7, 0)),
+    ("02/29 07:00", datetime(2027, 3, 1, 8, 0), None),  # no such day in reach: unparsed, so the record is held
+])
+def test_yearless_stamps_across_new_year_and_leap_day(text, read_at, expected):
+    from app.timeparse import parse_stamp
+    assert parse_stamp(text, read_at) == expected
+
+
+@pytest.mark.parametrize("kind, weekday, base, expected", [
+    ("TOMORROW", None, date(2026, 12, 31), date(2027, 1, 1)),
+    ("YESTERDAY", None, date(2027, 1, 1), date(2026, 12, 31)),
+    ("TOMORROW", None, date(2028, 2, 28), date(2028, 2, 29)),
+])
+def test_day_references_across_year_end_and_leap_day(kind, weekday, base, expected):
+    assert resolve_days([ref(kind, weekday)], base)[0] == expected
