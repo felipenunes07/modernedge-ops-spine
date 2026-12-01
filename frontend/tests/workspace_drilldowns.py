@@ -87,14 +87,24 @@ def check(base, channel, screenshots=None):
         # Selected evidence must follow the active case, including after a browser reload.
         cases = sorted(get("absences"), key=lambda a: (a["date"] or "", a["id"]), reverse=True)
         page.goto(base + "/#/overview/journey")
+        expect(page.get_by_role("heading", name="Portfolio overview")).to_be_visible()
+        overview = page.get_by_role("region", name="Call-out overview")
+        reported = overview.get_by_role("link", name="Reported absences", exact=False).locator("strong")
+        expect(reported).to_have_text(str(len(cases)))
         if cases:
             for index, case in enumerate(cases[:2]):
                 page.locator(".case-result").nth(index).click()
                 expect(page.locator(".case-meta")).to_have_text("Case " + str(case["id"]))
                 expect(page.locator(".case-ledger")).to_be_visible()
                 expect(page.locator(".case-sheet h3")).to_have_text(case["employee_name"] or "Unidentified employee")
+                # Optional source links must never move the value column, even for nested postings.
+                starts = page.locator(".case-reading").evaluate_all(
+                    "(cells) => cells.map(cell => cell.getBoundingClientRect().left)"
+                )
+                assert starts and max(starts) - min(starts) <= 1, starts
             page.get_by_label("Search call-outs").fill("no such case or building here")
             expect(page.get_by_role("heading", name="No matching call-outs")).to_be_visible()
+            expect(reported).to_have_text(str(len(cases)))
         page.reload()
         expect(page.get_by_role("heading", name="Call-out investigation")).to_be_visible()
 

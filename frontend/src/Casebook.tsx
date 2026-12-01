@@ -1,5 +1,5 @@
 import { useState, type ReactNode } from "react";
-import { Absence, api, Ref } from "./api";
+import { Absence, api, Coverage, Ref } from "./api";
 import { payrollOutcome, sourceName } from "./Absences";
 import { JourneyData, loadJourney, stamp } from "./Journey";
 import { CODE_LABEL, Icon, money, OpenRefs, shortDate } from "./ui";
@@ -105,6 +105,44 @@ function CaseSheet({ absence, onJourney, onOpen }: { absence: Absence; onJourney
   </article>;
 }
 
+function JourneySummary({ absences, coverage, month, onOpen }: {
+  absences: Absence[]; coverage: ReturnType<typeof useLoad<Coverage[]>>; month: string; onOpen: OpenRefs;
+}) {
+  const coded = absences.filter(a => a.decision === "written" && a.code);
+  const codes = new Set(coded.map(a => a.code));
+  const channels = new Map<string, number>();
+  const statuses = new Map<string, number>();
+  for (const a of absences) {
+    const channel = sourceName(a.source);
+    channels.set(channel, (channels.get(channel) ?? 0) + 1);
+    const outcome = payrollOutcome(a);
+    const label = outcome.key === "unverified" ? "unverified" : outcome.key === "held" ? "held" : outcome.label.toLowerCase();
+    statuses.set(label, (statuses.get(label) ?? 0) + 1);
+  }
+  const describe = (counts: Map<string, number>) => [...counts].map(([label, count]) => count + " " + label).join(" · ");
+  const posted = statuses.get("posted") ?? 0;
+  statuses.delete("posted");
+  const postings = coverage.data?.filter(c => c.status !== "CANCELLED");
+  const filled = postings?.filter(c => c.status === "FILLED");
+  const billable = filled?.filter(c => c.billable != null || c.invoice_ref);
+  const matched = billable?.filter(c => c.invoice_ref);
+  const unpaid = billable?.filter(c => !c.invoice_ref);
+  const unavailable = coverage.error ? "Unavailable" : "Loading…";
+  return <section className="journey-summary" aria-label="Call-out overview">
+    <header><h2>Call-out overview</h2><span>{month}</span></header>
+    <div className="journey-summary-grid">
+      <a href="#/absences"><span>Reported absences</span><strong>{absences.length}</strong><small>{describe(channels) || "No reports this period"}</small></a>
+      <a href="#/overview/workforce"><span>Article 14 coding</span><strong>{codes.size} {codes.size === 1 ? "code" : "codes"}</strong><small>{coded.length} coded decisions</small></a>
+      <a href="#/absences"><span>Payroll confirmation</span><strong>{posted} posted</strong><small>{describe(statuses) || "No other outcomes"}</small></a>
+      <button type="button" disabled={!postings?.length} onClick={() => onOpen("Portfolio dispatch postings", (postings ?? []).map(c => ({source:"dispatch_posting", ref:c.posting_id})))}>
+        <span>Dispatch coverage</span><strong>{filled && postings ? filled.length + " / " + postings.length : unavailable}</strong><small>Filled / non-cancelled postings</small></button>
+      <a href="#/billing"><span>Coverage invoiced</span><strong>{matched && billable ? matched.length + " / " + billable.length : unavailable}</strong>
+        <small>{unpaid ? money(unpaid.reduce((sum,c) => sum + Number(c.billable), 0)) + " awaiting invoice" : "Matched / billable shifts"}</small></a>
+    </div>
+    {coverage.error && <p role="alert">Coverage totals unavailable. <button className="case-link" onClick={coverage.reload}>Retry</button></p>}
+  </section>;
+}
+
 export function Casebook({ absences, month, exceptions, onJourney, onOpen }: {
   absences: Absence[]; month: string; exceptions?: number; onJourney: (id: number) => void; onOpen: OpenRefs;
 }) {
@@ -120,8 +158,8 @@ export function Casebook({ absences, month, exceptions, onJourney, onOpen }: {
   const active = records.find(a => a.id === selected) ?? records[0];
   const unpaid = coverage.data?.filter(c => c.status === "FILLED" && c.billable != null && !c.invoice_ref);
   return <section className="casebook">
-    <header className="casebook-header"><div><h1>Call-out investigation</h1>
-      <p>{month && month + " · "}{absences.length} {absences.length === 1 ? "reported absence" : "reported absences"}</p></div></header>
+    <JourneySummary absences={absences} coverage={coverage} month={month} onOpen={onOpen}/>
+    <header className="casebook-header"><h2>Call-out investigation</h2></header>
     <div className="casebook-workspace">
       <aside className="case-index" data-expanded={expanded} aria-label="Call-out register">
         <button type="button" className="case-index-mobile" aria-label="Choose a call-out" aria-expanded={expanded} aria-controls="case-index-content"

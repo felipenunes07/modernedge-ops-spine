@@ -206,12 +206,8 @@ export function Overview({ run, onOpen, go, slug }: { run: RunInfo | null; onOpe
     {sections.map(item => <button key={item.label} aria-pressed={section === item.label}
       onClick={() => { location.hash = item.slug ? "/overview/" + item.slug : "/overview"; }}>{item.label}</button>)}
   </nav>;
-  if (section === "Call-out journey") return <div className="stack portfolio exec-report">
-    {portfolioNav}
-    <Loadable state={absences} what="call-outs">{records => <Casebook absences={records} month={monthName}
-      exceptions={run?.summary.exceptions} onJourney={go.journey} onOpen={onOpen}/>}</Loadable>
-  </div>;
-  return (
+  const investigating = section === "Call-out journey";
+  return <div className="stack portfolio exec-report">
     <Loadable state={kpis} what="the portfolio">
       {(d) => {
         const rows = d.buildings;
@@ -237,9 +233,9 @@ export function Overview({ run, onOpen, go, slug }: { run: RunInfo | null; onOpe
           { label: "Unbilled coverage", value: money0(unbilled), sub: `${unbilledN} covered shift${unbilledN === 1 ? "" : "s"} awaiting billing`, tone: unbilledN ? "warn" : undefined, title: `Unbilled coverage · ${money(unbilled)}`, refs: refs("unbilled_coverage_count") },
         ];
         return (
-          <div className="stack portfolio exec-report">
+          <>
             <PortfolioHeader month={monthName} buildings={rows.length} clients={d.clients.length} stats={stats} onOpen={onOpen} />
-            {portfolioNav}
+            {!investigating && portfolioNav}
             {section === "Performance" && <>
               <div className="exec-decision-grid">
                 <KpiTable compact rows={rows} onOpen={onOpen} onBuilding={go.building}/>
@@ -301,9 +297,14 @@ export function Overview({ run, onOpen, go, slug }: { run: RunInfo | null; onOpe
 
             <Receivables ar={d.ar_aging} onOpen={onOpen} />
             </>}
-          </div>
+          </>
         );
       }}
     </Loadable>
-  );
+    {investigating && <>
+      {portfolioNav}
+      <Loadable state={absences} what="call-outs">{records => <Casebook absences={records} month={monthName}
+        exceptions={run?.summary.exceptions} onJourney={go.journey} onOpen={onOpen}/>}</Loadable>
+    </>}
+  </div>;
 }
