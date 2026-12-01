@@ -72,7 +72,10 @@ def resolve_day(r: DayReference, base: date) -> date | None:
     if r.kind == "PAST_WEEKDAY" and r.weekday:  # "I missed Monday"
         return base - timedelta(days=(base.weekday() - WEEKDAYS.index(r.weekday)) % 7 or 7)
     if r.kind == "DATE" and r.date:
-        return date.fromisoformat(r.date)
+        try:
+            return date.fromisoformat(r.date)
+        except ValueError:
+            return None
     return None
 
 
@@ -102,9 +105,9 @@ def stated_time(base: datetime, hhmm: str | None, day: date | None = None) -> da
         return None
     try:
         h, m = map(int, hhmm.split(":")[:2])
+        t = datetime.combine(day or base.date(), time(h, m))
     except ValueError:
         return None
-    t = datetime.combine(day or base.date(), time(h, m))
     return t if t <= base else None
 
 
@@ -189,6 +192,10 @@ def interpret(msg: Message, x: CalloutExtraction, emps: dict[str, Employee], bui
     # 'today' and 'tomorrow' are the speaker's words: the caller's for a call or voicemail, the manager's in the chat
     base = msg.posted_at if msg.source == "area_manager_chat" else (ev.received_at or msg.posted_at)
     days = resolve_days(x.days, base.date())
+    unread = [r for r in x.days if resolve_day(r, base.date()) is None]
+    if unread:
+        ev.hold_reasons.append("a day in the message could not be read: "
+                               + ", ".join(repr(r.words or r.date or r.kind) for r in unread))
     if ev.alternate_received_at and ev.alternate_received_at.date() != base.date():
         other_days = resolve_days(x.days, ev.alternate_received_at.date())
         if other_days != days:
@@ -295,7 +302,7 @@ def interpret(msg: Message, x: CalloutExtraction, emps: dict[str, Employee], bui
             ev.shift = ev.shift or {"D": "DAY", "N": "NIGHT"}.get(p.get("shift"))
     if ev.shift is None:
         ev.hold_reasons.append("shift unknown, so notice cannot be measured")
-    if ev.confidence < threshold:
+    if not ev.confidence >= threshold:  # NaN compares false both ways
         ev.hold_reasons.append(f"confidence {ev.confidence:.2f} below review threshold {threshold}")
     return ev
 

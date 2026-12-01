@@ -294,6 +294,10 @@ def resolve_departments(buildings: dict[str, "Building"], gl_lines: list, roster
     return depts
 
 
+# below this the model is guessing at the form: a transfer or termination is not applied on a guess
+LEGIBLE_ENOUGH = 0.5
+
+
 def build_employees(roster: list[RosterRow], buildings: dict[str, Building],
                     pafs: list[tuple[str, PafExtraction]], period_start: date, period_end: date,
                     log: ExceptionLog) -> dict[str, Employee]:
@@ -325,6 +329,9 @@ def build_employees(roster: list[RosterRow], buildings: dict[str, Building],
             cands = [e for e in emps.values()
                      if name_score(paf.employee_name, e.hr.first_name, e.hr.last_name) >= 0.85]
             emp = cands[0] if len(cands) == 1 else None
+            if emp is not None and paf.employee_id:
+                log.add(ref, emp.id, f"employee ID {paf.employee_id} on the form is not on the HR roster; matched on name",
+                        "form applied to the name match", 0.6)
         if emp is None and paf.action == "NEW_HIRE" and approved and paf.employee_id:
             emp = _hire_from_paf(paf, ref, code_map, names)
             if emp:
@@ -342,9 +349,17 @@ def build_employees(roster: list[RosterRow], buildings: dict[str, Building],
             log.add(ref, emp.id, f"effective date '{paf.effective_date}' not readable", "form not applied", 0.3)
             continue
         if not approved:
-            missing = [a.role for a in paf.approvals if not a.signed]
+            missing = [label for key, label in (("human", "Human Resources"), ("operation", "Operations"),
+                                                ("payroll", "Payroll")) if not any(key in role for role in roles)]
             log.add(ref, emp.id, f"{paf.action} not in effect: missing approval(s) {', '.join(missing)}",
                     "roster left unchanged", 0.95)
+            continue
+        if eff is None and paf.action in ("TRANSFER", "TERMINATION", "NEW_HIRE"):
+            log.add(ref, emp.id, f"approved {paf.action} form: effective date missing", "form not applied", 0.3)
+            continue
+        if paf.legibility < LEGIBLE_ENOUGH:
+            log.add(ref, emp.id, f"scan read with legibility {paf.legibility}, too low to act on",
+                    "form not applied; re-read the scan", paf.legibility)
             continue
         if paf.legibility < 0.8:
             log.add(ref, emp.id, f"scan read with low legibility {paf.legibility}", "applied, please verify", paf.legibility)

@@ -12,6 +12,12 @@ from pydantic import BaseModel, Field, field_validator
 from .llm import Llm, file_digest, pdf_block
 
 
+def unit_or_zero(v: float) -> float:
+    """A score outside 0..1 (NaN, infinity, 1.5) is not a score the model can mean: read it as no confidence,
+    so the record goes to review instead of passing every threshold."""
+    return v if 0.0 <= v <= 1.0 else 0.0
+
+
 # ---------------------------------------------------------------- Personnel Action Forms
 
 class PafApproval(BaseModel):
@@ -35,6 +41,11 @@ class PafExtraction(BaseModel):
     remarks: str | None
     approvals: list[PafApproval]
     legibility: float = Field(description="0 to 1, how confident you are that you read every field correctly")
+
+    @field_validator("legibility")
+    @classmethod
+    def _legibility_in_unit(cls, v: float) -> float:
+        return unit_or_zero(v)
 
 
 PAF_SYSTEM = """You transcribe scanned HR Personnel Action Forms. Report exactly what is on the page.
@@ -98,8 +109,8 @@ class CalloutExtraction(BaseModel):
 
     @field_validator("confidence")
     @classmethod
-    def _clip(cls, v: float) -> float:
-        return max(0.0, min(1.0, v))
+    def _confidence_in_unit(cls, v: float) -> float:
+        return unit_or_zero(v)
 
 
 CALLOUT_SYSTEM = """You read attendance messages for a building-services company. Messages come from a
