@@ -356,5 +356,7 @@ def load_contracts(contract_dir: Path, period_end: date, log: ExceptionLog, read
     for path, text in sorted(amendments, key=lambda a: (amendment_order(a[1]), a[0].name)):
         parse_amendment(path, text, terms, log, reader)
     if wage is None:
-        raise RuntimeError("no wage schedule found in contracts")
+        log.add("contracts", "wage schedule", "no wage schedule found in contracts",
+                "no wage rates: coverage amounts and rate checks are reported, not computed", 0.0)
+        wage = WageSchedule({}, {}, Decimal(0), Decimal(0), source="")
     return terms, wage

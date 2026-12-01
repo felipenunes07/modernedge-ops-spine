@@ -179,7 +179,7 @@ def _export_reference(texts: list[str]) -> datetime | None:
     return max(full) + timedelta(days=7) if full else None
 
 
-def read_punches(data_dir: Path) -> tuple[list[Punch], dict[str, str]]:
+def read_punches(data_dir: Path, issues: list[str] | None = None) -> tuple[list[Punch], dict[str, str]]:
     ta = data_dir / "time_attendance"
     site_codes: dict[str, str] = {}
     codes_file = next(ta.glob("*site_code*.csv"), None)
@@ -199,13 +199,20 @@ def read_punches(data_dir: Path) -> tuple[list[Punch], dict[str, str]]:
     reference = _export_reference(stamps)
     punches = []
     for (path, i, r, cols), stamp in zip(rows, stamps):
+                try:
+                    at = _punch_time(stamp, reference)
+                except ValueError as e:
+                    if issues is None:
+                        raise
+                    issues.append(f"{path.name}:{i}: {e}")
+                    continue
                 site = r[cols["site"]].strip()
                 punches.append(Punch(
                     badge=_badge(r[cols["badge"]]),
                     name=r[cols["name"]].strip(),
                     site_text=site_codes.get(site, site),
                     kind=_punch_kind(r[cols["kind"]]),
-                    at=_punch_time(stamp, reference),
+                    at=at,
                     device=r[cols["device"]].strip(),
                     ref=f"{path.name}:{i}",
                     aware=_punch_aware(r[cols["at"]]),
@@ -252,7 +259,9 @@ def read_callout_log(data_dir: Path) -> list[CalloutLogRow]:
 
 
 def read_callout_log_with_issues(data_dir: Path) -> tuple[list[CalloutLogRow], list[tuple[int, str]]]:
-    path = next((data_dir / "callouts").glob("*.xlsx"))
+    path = next((data_dir / "callouts").glob("*.xlsx"), None)
+    if path is None:
+        return [], []
     ws = openpyxl.load_workbook(path, data_only=True).worksheets[0]
     rows = list(ws.iter_rows(values_only=True))
     header = [str(h).strip() if h is not None else "" for h in rows[0]]
@@ -304,7 +313,9 @@ def read_chat(data_dir: Path) -> list[ChatMessage]:
 
 def read_chat_with_issues(data_dir: Path) -> tuple[list[ChatMessage], list[tuple[int, str]]]:
     """Messages, plus lines that look like a message header but could not be read (never glued silently)."""
-    path = next((data_dir / "callouts").glob("*.txt"))
+    path = next((data_dir / "callouts").glob("*.txt"), None)
+    if path is None:
+        return [], []
     out: list[ChatMessage] = []
     issues: list[tuple[int, str]] = []
     lines = [raw.replace("\u200e", "").replace("\u200f", "").strip()

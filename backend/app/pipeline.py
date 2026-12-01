@@ -137,7 +137,7 @@ def derive_period(punches, log_rows=()) -> str:
 def run(s: Settings, store=None) -> RunResult:
     s.output_dir.mkdir(parents=True, exist_ok=True)
     if not s.period:
-        object.__setattr__(s, "period", derive_period(read_punches(s.data_dir)[0],
+        object.__setattr__(s, "period", derive_period(read_punches(s.data_dir, [])[0],
                                                       read_callout_log_with_issues(s.data_dir)[0]))
     payroll = PayrollClient(s)
     snap = collect(s, payroll)
@@ -155,13 +155,19 @@ def process(s: Settings, snap: ApiSnapshot, reader, payroll, store=None) -> RunR
 
     # ---------------------------------------------------------------- local files
     roster = read_roster(s.data_dir)
-    punches, ta_codes = read_punches(s.data_dir)
+    punch_issues: list[str] = []
+    punches, ta_codes = read_punches(s.data_dir, punch_issues)
     if not s.period:
         object.__setattr__(s, "period", derive_period(punches, read_callout_log_with_issues(s.data_dir)[0]))
     start, end = s.period_start, s.period_end
     log.info("period %s (%s to %s)", s.period, start, end)
     log_rows, log_issues = read_callout_log_with_issues(s.data_dir)
     chat, chat_issues = read_chat_with_issues(s.data_dir)
+    for issue in punch_issues:
+        xlog.add("time_attendance", issue.split(": ")[0], f"punch row not readable: {issue}", "punch not used", 0.0)
+    for kind, pattern in (("call log", "*.xlsx"), ("chat export", "*.txt")):
+        if not any((s.data_dir / "callouts").glob(pattern)):
+            xlog.add("callouts", pattern, f"no {kind} file in callouts", "continued without it", 0.0)
     for row, issue in log_issues:
         xlog.add("reception_log", str(row), issue, "row not processed; needs manual entry", 0.0)
     for line, text in chat_issues:
