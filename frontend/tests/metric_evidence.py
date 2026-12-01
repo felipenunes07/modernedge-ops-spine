@@ -5,6 +5,7 @@ answer. --api can point to a separate read-only API while testing a local fronte
 import argparse
 import json
 import re
+from collections import Counter
 from decimal import Decimal
 from urllib.parse import urlsplit
 from playwright.sync_api import expect, sync_playwright
@@ -63,8 +64,16 @@ def check(base, api, channel):
         expect(page.locator("dialog[open]")).to_have_count(2)
         close()
         # When one message covers more than one case, preserve each link and its shared source.
+        matched = Counter((a["building"],a["source"],a["source_ref"]) for a in dataset("/api/absences"))
+        repeated = 0
+        for b in buildings:
+            reports = Counter((r["source"],r["ref"]) for r in b["refs"]["callout_shifts"])
+            for (source,ref),count in reports.items():
+                cases = matched[b["building"],source,ref]
+                repeated += cases > 0 and (count != 1 or cases != 1)
         ambiguous = page.locator("details.op-case-list")
-        if ambiguous.count():
+        expect(ambiguous).to_have_count(repeated)
+        if repeated:
             group = ambiguous.first
             group.locator("summary").click()
             group.get_by_role("button").first.click()
