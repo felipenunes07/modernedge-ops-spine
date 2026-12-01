@@ -1,5 +1,5 @@
 import { useState } from "react";
-import { api, ExceptionRow, RunInfo } from "./api";
+import { api, RunInfo } from "./api";
 import { Badge, Card, Icon, money, OpenRefs, PageHead, SourcesLink } from "./ui";
 import { Loadable, useLoad } from "./useLoad";
 
@@ -15,20 +15,37 @@ const SOURCE_GROUP = (s: string) =>
 export function Quality({ run, onOpen }: { run: RunInfo | null; onOpen: OpenRefs }) {
   const ex = useLoad(api.exceptions);
   const kpis = useLoad(api.kpis);
-  const [open, setOpen] = useState<string | null>(null);
+  const [view, setView] = useState<"checks" | "exceptions" | "clients">("checks");
   const [q, setQ] = useState("");
+  const [group, setGroup] = useState("");
+  const [lowOnly, setLowOnly] = useState(false);
+  const ties = [...(run?.ties ?? [])].sort((a,b) => Number(a.ok) - Number(b.ok) || Math.abs(Number(b.diff)) - Math.abs(Number(a.diff)));
+  const failed = ties.filter(t => !t.ok);
+  const first = failed[0];
   return (
-    <div className="stack">
-      <PageHead eyebrow="Can these numbers be trusted" title="Data quality">
-        Where the sources disagreed, what the system decided, and whether the building figures add back to the ledgers.
-        Every conflict is listed with the action taken and a confidence; nothing is resolved silently.
-      </PageHead>
-
-      <Card title="Tie-outs" sub="Building figures summed back to the finance reports">
+    <div className="task-page quality-page">
+      <PageHead title="Data quality" />
+      <div className="report-spread">
+        <section className="report-lead"><h2>Reconciliation checks</h2>
+          <div className="lead-value">{ties.length ? ties.filter(t => t.ok).length : "—"} <small>{ties.length ? `of ${ties.length} passed` : "checks available"}</small></div>
+          <p>{!ties.length ? "No reconciliation results available." : first ? `${failed.length} outside the allowed tolerance.` : "All reported checks passed."}</p>
+        </section>
+        <section className="quality-finding"><h2>{first ? "Largest failed check" : "Exceptions"}</h2>
+          {first ? <><strong translate="no">{first.scope}</strong><p>{first.check} · {money(Math.abs(Number(first.diff)))} difference</p>
+            <SourcesLink title={`${first.scope} · ${first.check}`} refs={first.refs} onOpen={onOpen} label="Inspect source records" /></> :
+            <button className="report-link" onClick={() => setView("exceptions")}>Inspect flagged records <Icon name="arrow" size={14}/></button>}
+        </section>
+      </div>
+      <nav className="analysis-nav" aria-label="Quality investigations">
+        <button aria-pressed={view === "checks"} onClick={() => setView("checks")}>Reconciliation <b>{ties.length}</b></button>
+        <button aria-pressed={view === "exceptions"} onClick={() => setView("exceptions")}>Exceptions {ex.data && <b>{ex.data.length}</b>}</button>
+        <button aria-pressed={view === "clients"} onClick={() => setView("clients")}>Client identities {kpis.data && <b>{kpis.data.clients.length}</b>}</button>
+      </nav>
+      {view === "checks" && <Card flush className="task-register" title="Reconciliation register" sub="Failed checks appear first.">
         <div className="table-wrap">
           <table className="t">
             <thead><tr><th>Check</th><th>Scope</th><th className="r">Building figures</th><th className="r">Source total</th><th className="r">Difference</th><th>Result</th><th /></tr></thead>
-            <tbody>{(run?.ties ?? []).map((t, i) => {
+            <tbody>{ties.map((t, i) => {
               const rel = Number(t.right) ? (Number(t.diff) / Number(t.right)) * 100 : 0;
               return (
                 <tr key={i}>
@@ -44,52 +61,27 @@ export function Quality({ run, onOpen }: { run: RunInfo | null; onOpen: OpenRefs
             })}</tbody>
           </table>
         </div>
-      </Card>
+      </Card>}
 
-      <Loadable state={ex} what="exceptions">{(rows) => {
-        const shown = rows.filter((r) => !q || `${r.source} ${r.record_ref} ${r.issue} ${r.action_taken}`.toLowerCase().includes(q.toLowerCase()));
-        const groups = new Map<string, ExceptionRow[]>();
-        shown.forEach((r) => groups.set(SOURCE_GROUP(r.source), [...(groups.get(SOURCE_GROUP(r.source)) ?? []), r]));
-        return (
-          <Card title="Conflicts and exceptions" sub={`${rows.length} records the system could not resolve or chose to flag, grouped by where they came from`}
-            actions={<input placeholder="Search exceptions" value={q} onChange={(e) => setQ(e.target.value)} />}>
-            <div className="stack" style={{ gap: 8 }}>
-              {[...groups.entries()].sort((a, b) => b[1].length - a[1].length).map(([g, list]) => {
-                const low = list.filter((r) => r.confidence < 0.5).length;
-                const isOpen = open === g || !!q;
-                return (
-                  <div key={g} className="record" style={{ padding: 0 }}>
-                    <button className="rowlink" style={{ width: "100%", padding: "11px 14px", display: "flex", gap: 10, alignItems: "center" }} onClick={() => setOpen(isOpen && !q ? null : g)} aria-expanded={isOpen}>
-                      <Icon name={isOpen ? "x" : "arrow"} size={12} />
-                      <span>{g}</span>
-                      <Badge tone="neutral">{list.length}</Badge>
-                      {low > 0 && <Badge tone="warn">{low} low confidence</Badge>}
-                    </button>
-                    {isOpen && (
-                      <div className="table-wrap">
-                        <table className="t">
-                          <thead><tr><th>Record</th><th>What was found</th><th>What the system did</th><th className="r">Conf.</th><th /></tr></thead>
-                          <tbody>{list.map((e) => (
-                            <tr key={e.id}>
-                              <td className="small mono" style={{ maxWidth: 220, wordBreak: "break-all" }}>{e.record_ref}</td>
-                              <td className="small">{e.issue}</td>
-                              <td className="small muted">{e.action_taken}</td>
-                              <td className="r"><Badge tone={e.confidence >= 0.8 ? "good" : e.confidence >= 0.5 ? "neutral" : "warn"}>{(e.confidence * 100).toFixed(0)}%</Badge></td>
-                              <td><SourcesLink title={e.record_ref} refs={e.refs ?? []} onOpen={onOpen} /></td>
-                            </tr>
-                          ))}</tbody>
-                        </table>
-                      </div>
-                    )}
-                  </div>
-                );
-              })}
-            </div>
-          </Card>
-        );
-      }}</Loadable>
-
-      <Loadable state={kpis} what="clients">{(d) => (
+      {view === "exceptions" && <Loadable state={ex} what="exceptions">{(rows) => {
+        const sources = [...new Set(rows.map(r => SOURCE_GROUP(r.source)))].sort();
+        const shown = rows.filter(r => (!group || SOURCE_GROUP(r.source) === group) && (!lowOnly || r.confidence < 0.5)
+          && `${r.source} ${r.record_ref} ${r.issue} ${r.action_taken}`.toLowerCase().includes(q.trim().toLowerCase()))
+          .sort((a,b) => a.confidence - b.confidence || a.id - b.id);
+        return <Card flush className="task-register" title="Exception register" sub={`${shown.length} matching records · lowest confidence first`}>
+          <div className="register-filters"><input placeholder="Search records or issues" aria-label="Search exceptions" value={q} onChange={e => setQ(e.target.value)}/>
+            <select aria-label="Exception source" value={group} onChange={e => setGroup(e.target.value)}><option value="">All sources</option>{sources.map(g => <option key={g} value={g}>{g}</option>)}</select>
+            <label><input type="checkbox" checked={lowOnly} onChange={e => setLowOnly(e.target.checked)}/> Below 50% confidence</label>
+          </div>
+          <div className="table-wrap"><table className="t"><thead><tr><th>Record / source</th><th>Issue</th><th>Action taken</th><th className="r">Confidence</th></tr></thead>
+            <tbody>{shown.map(e => <tr key={e.id}>
+              <td><button className="figure" onClick={() => onOpen(e.issue, e.refs?.length ? e.refs : [{source:"exception",ref:`${e.source}|${e.record_ref}|${e.issue}`.slice(0,400)}])}>{e.record_ref}</button><small className="cell-detail">{SOURCE_GROUP(e.source)}</small></td>
+              <td>{e.issue}</td><td>{e.action_taken}</td><td className="r">{(e.confidence * 100).toFixed(0)}%</td>
+            </tr>)}{!shown.length && <tr><td colSpan={4} className="empty">No exceptions match this selection.</td></tr>}</tbody>
+          </table></div>
+        </Card>;
+      }}</Loadable>}
+      {view === "clients" && <Loadable state={kpis} what="clients">{(d) => (
         <Card flush title="One record per client" sub="Agreement, the legal entity that signed it, and every ERP customer record it is invoiced as">
           <div className="table-wrap">
             <table className="t">
@@ -105,7 +97,7 @@ export function Quality({ run, onOpen }: { run: RunInfo | null; onOpen: OpenRefs
             </table>
           </div>
         </Card>
-      )}</Loadable>
+      )}</Loadable>}
     </div>
   );
 }

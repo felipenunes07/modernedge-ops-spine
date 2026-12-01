@@ -80,7 +80,7 @@ export function Person({ name, sub }: { name: string | null | undefined; sub?: R
     <span className="person">
       <Avatar name={name} />
       <span style={{ minWidth: 0 }}>
-        <span className="pname">{name ?? "Unidentified"}</span>
+        <span className="pname" translate={name ? "no" : undefined}>{name ?? "Unidentified"}</span>
         {sub && <span className="psub" style={{ display: "block" }}>{sub}</span>}
       </span>
     </span>

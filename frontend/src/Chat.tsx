@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState } from "react";
-import { api, ChatAnswer } from "./api";
+import { api, ChatAnswer, RunInfo } from "./api";
+import { useLoad } from "./useLoad";
 import { Badge, Icon, OpenRefs, PageHead } from "./ui";
 
 type Turn = { q: string; a?: ChatAnswer; error?: string };
@@ -11,10 +12,14 @@ const EXAMPLES = [
   ["doc", "Receivables", "How much is overdue, and which open invoices are oldest?"],
 ];
 
-export function Chat({ onOpen }: { onOpen: OpenRefs }) {
+export function Chat({ onOpen, run }: { onOpen: OpenRefs; run: RunInfo | null }) {
   const [turns, setTurns] = useState<Turn[]>([]);
   const [q, setQ] = useState("");
   const [busy, setBusy] = useState(false);
+  const portfolio = useLoad(api.kpis);
+  const topUnbilled = [...(portfolio.data?.buildings ?? [])].sort((a,b) => Number(b.figures.unbilled_coverage_dollars) - Number(a.figures.unbilled_coverage_dollars))[0];
+  const examples = EXAMPLES.map(([icon, label, question]) => [icon, label, icon === "billing" && topUnbilled?.figures.unbilled_coverage_count
+    ? `Which shifts at ${topUnbilled.building} account for its unbilled coverage, and how much is each worth?` : question]);
   const end = useRef<HTMLDivElement>(null);
   useEffect(() => { if (turns.length) end.current?.scrollIntoView({ behavior: "smooth", block: "end" }); }, [turns]);
 
@@ -41,17 +46,16 @@ export function Chat({ onOpen }: { onOpen: OpenRefs }) {
   );
 
   return (
-    <div className="stack chat-workspace">
-      <PageHead eyebrow="Grounded answers" title="Ask the data">
-        Ask a question about this service period. Open the cited records to verify the answer.
-      </PageHead>
+    <div className="task-page chat-workspace evidence-workspace">
+      <PageHead title="Ask the data" />
+      <div className="chat-scope"><span>Service period <b>{run?.period ?? "Unavailable"}</b></span>{portfolio.data && <span>{portfolio.data.buildings.length} buildings</span>}</div>
       {turns.length === 0 && composer}
       {turns.length === 0 && (
-        <div className="suggest-grid">
-          {EXAMPLES.map(([icon, label, e]) => (
-            <button key={e} className="suggest" onClick={() => ask(e)} disabled={busy}><span className="suggest-title"><Icon name={icon}/>{label}</span><span>{e}</span></button>
+        <section className="investigations"><h2>Questions to investigate</h2><div className="investigation-list">
+          {examples.map(([icon, label, e]) => (
+            <button key={e} className="suggest" onClick={() => ask(e)} disabled={busy}><span className="suggest-title"><Icon name={icon}/>{label}</span><span>{e}</span><Icon name="arrow" size={14}/></button>
           ))}
-        </div>
+        </div></section>
       )}
       <div className="chat-log" aria-live="polite">
         {turns.map((t, i) => (
@@ -67,7 +71,7 @@ export function Chat({ onOpen }: { onOpen: OpenRefs }) {
                   {t.a.citations.length > 0 && (
                     <div style={{ display: "flex", gap: 8, alignItems: "center", flexWrap: "wrap" }}>
                       <button className="btn ghost sm" onClick={() => onOpen(t.q, t.a!.citations)}><Icon name="link" size={12} />{t.a.citations.length} cited record{t.a.citations.length === 1 ? "" : "s"}</button>
-                      <span className="xs muted mono">{t.a.citations.slice(0, 4).map((c) => `${c.source}/${c.ref}`).join("  ")}{t.a.citations.length > 4 ? " …" : ""}</span>
+                      <div className="citation-list">{t.a.citations.slice(0, 4).map(c => <button key={JSON.stringify([c.source,c.ref])} className="citation" onClick={() => onOpen(t.q, [c])}><Icon name="doc" size={12}/><span>{c.source}</span><b translate="no">{c.ref}</b></button>)}</div>
                     </div>
                   )}
                   {t.a.rejected_citations.length > 0 && <div className="xs warn">Dropped {t.a.rejected_citations.length} citation{t.a.rejected_citations.length > 1 ? "s" : ""} that do not exist in the data.</div>}

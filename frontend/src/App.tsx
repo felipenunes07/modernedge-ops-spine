@@ -133,7 +133,7 @@ export default function App() {
           {route.page === "absences" && <Absences key={JSON.stringify(route.filter ?? {})} initial={route.filter ?? {}} onOpen={open} onJourney={go.journey} />}
           {route.page === "billing" && <Billing onOpen={open} />}
           {route.page === "review" && <ReviewQueue onOpen={open} onJourney={go.journey} />}
-          {route.page === "ask" && <Chat onOpen={open} />}
+          {route.page === "ask" && <Chat onOpen={open} run={run} />}
           {route.page === "quality" && <Quality run={run} onOpen={open} />}
         </main>
       </div>
