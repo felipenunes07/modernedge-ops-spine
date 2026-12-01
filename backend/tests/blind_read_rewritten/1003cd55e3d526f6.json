@@ -1,0 +1,38 @@
+{
+ "action": "TERMINATION",
+ "employee_name": "Jennifer G. Moore",
+ "employee_id": "E10010",
+ "job_class": "Cleaner",
+ "union_member": true,
+ "effective_date": "2026-10-09",
+ "from_location": null,
+ "to_location": null,
+ "location": "BLD-01 (Halcyon Tower), Night",
+ "other_fields": [
+  "Type: Voluntary resignation",
+  "Last day worked: 10/09/2026",
+  "Eligible for rehire: Yes"
+ ],
+ "remarks": "Two weeks notice given. Return badge and keys.",
+ "approvals": [
+  {
+   "role": "Human Resources",
+   "signed": true,
+   "signer": "Denise Coughlin",
+   "date": "2026-10-09"
+  },
+  {
+   "role": "Operations",
+   "signed": true,
+   "signer": "Paul Brennan",
+   "date": "2026-10-12"
+  },
+  {
+   "role": "Payroll",
+   "signed": true,
+   "signer": "Ina Vasquez",
+   "date": "2026-10-13"
+  }
+ ],
+ "legibility": 0.95
+}

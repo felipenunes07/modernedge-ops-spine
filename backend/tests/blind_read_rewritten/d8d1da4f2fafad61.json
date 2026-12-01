@@ -1,0 +1,37 @@
+{
+ "action": "NEW_HIRE",
+ "employee_name": "Wilfredo M. Gonzalez",
+ "employee_id": "E10061",
+ "job_class": "Porter",
+ "union_member": true,
+ "effective_date": "2026-10-26",
+ "from_location": null,
+ "to_location": null,
+ "location": "BLD-05 (Bramwell House), Day, Dept 450",
+ "other_fields": [
+  "Rate: Per CBA Appendix A",
+  "Union setup: Submitted to union portal, pending"
+ ],
+ "remarks": "Payroll record created; activation waits on union registration.",
+ "approvals": [
+  {
+   "role": "Human Resources",
+   "signed": true,
+   "signer": "Denise Coughlin",
+   "date": "2026-10-20"
+  },
+  {
+   "role": "Operations",
+   "signed": true,
+   "signer": "Paul Brennan",
+   "date": "2026-10-21"
+  },
+  {
+   "role": "Payroll",
+   "signed": true,
+   "signer": "Ina Vasquez",
+   "date": "2026-10-23"
+  }
+ ],
+ "legibility": 0.95
+}

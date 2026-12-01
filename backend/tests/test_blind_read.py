@@ -23,16 +23,18 @@ from tests.golden.extractions import FixtureReader
 from tests.test_golden import DATA, SNAP
 
 ANSWERS = Path(__file__).parent / "blind_read"
+REWRITTEN = Path(__file__).parent / "blind_read_rewritten"
 needs_sample = pytest.mark.skipif(not (DATA.exists() and (SNAP / "api_snapshot.json").exists()), reason="no sample")
 
 
 class BlindAnswers:
-    def __init__(self):
+    def __init__(self, folder=ANSWERS):
+        self.folder = folder
         self.missing = []
 
     def create(self, **req):
         k = hashlib.sha1(json.dumps([req["system"], req["messages"]], sort_keys=True, default=str).encode()).hexdigest()[:16]
-        f = ANSWERS / f"{k}.json"
+        f = self.folder / f"{k}.json"
         if not f.exists():
             self.missing.append(k)
             import anthropic
@@ -47,13 +49,43 @@ def decisions(r):
                    x.event.coded.code if x.event.coded else None, x.decision) for x in r.submissions)
 
 
+def rewritten_data(tmp_path) -> Path:
+    """The sample with every message replaced by the same facts reworded (slang, typos, Serbian, Polish, Spanish,
+    Portuguese, Albanian), written by a separate agent; same rows and chat lines."""
+    import re
+    import shutil
+
+    import openpyxl
+    new = json.loads((REWRITTEN / "_rewritten_messages.json.txt").read_text(encoding="utf-8"))
+    out = tmp_path / "data"
+    shutil.copytree(DATA, out)
+    xlsx = next((out / "callouts").glob("*.xlsx"))
+    wb = openpyxl.load_workbook(xlsx)
+    ws = wb.worksheets[0]
+    col = [str(c.value).strip() if c.value is not None else "" for c in ws[1]].index("Message") + 1
+    for k, v in new.items():
+        if k.startswith("log:"):
+            ws.cell(row=int(k.split(":")[1]), column=col, value=v)
+    wb.save(xlsx)
+    chat = next((out / "callouts").glob("*.txt"))
+    lines = chat.read_text(encoding="utf-8-sig").splitlines()
+    for k, v in new.items():
+        if k.startswith("chat:"):
+            i = int(k.split(":")[1]) - 1
+            lines[i] = re.match(r"^(.*?\]\s*[^:]+?: |.*? - [^:]+?: )", lines[i]).group(1) + v
+    chat.write_text("\n".join(lines) + "\n", encoding="utf-8")
+    return out
+
+
 @needs_sample
-def test_a_blind_independent_reading_of_every_message_gives_the_golden_decisions(tmp_path):
-    s = Settings(data_dir=DATA, output_dir=tmp_path / "blind", period="2026-10", payroll_mode="dry-run", anthropic_api_key="x")
+@pytest.mark.parametrize("which", ["as written", "reworded"])
+def test_a_blind_independent_reading_of_every_message_gives_the_golden_decisions(tmp_path, which):
+    data = DATA if which == "as written" else rewritten_data(tmp_path)
+    s = Settings(data_dir=data, output_dir=tmp_path / "blind", period="2026-10", payroll_mode="dry-run", anthropic_api_key="x")
     llm = Llm(s)
     llm.cache_dir = tmp_path / "cache"
     llm.cache_dir.mkdir()
-    answers = BlindAnswers()
+    answers = BlindAnswers(ANSWERS if which == "as written" else REWRITTEN)
     llm.client = SimpleNamespace(beta=SimpleNamespace(messages=answers))
     blind = process(s, ApiSnapshot.load(SNAP), LlmReader(llm), FakePayroll([]))
     if answers.missing:
