@@ -105,3 +105,13 @@ def test_payroll_down_during_lookup_holds_instead_of_crashing(tmp_path):
     fake.lookup_fails_after_first = True
     sub = run_once(fake, tmp_path, event())
     assert sub.decision == "held_for_review" and "unavailable" in sub.reason
+
+
+def test_two_outside_entries_for_one_absence_are_held_not_adopted(tmp_path):
+    fake = FakePayroll([])
+    for sid, code in (("SUB-X", "SKP"), ("SUB-Y", "PER")):
+        fake.subs[sid] = {"submission_id": sid, "employee_id": 10023, "date": "2026-10-14", "code": code,
+                          "hours": 8, "note": "entered by payroll clerk", "status": "POSTED"}
+    sub = run_once(fake, tmp_path, event("SKP"))
+    assert sub.decision == "held_for_review" and "SKP, PER" in sub.reason
+    assert sorted(s["submission_id"] for s in fake.live()) == ["SUB-X", "SUB-Y"]

@@ -124,7 +124,7 @@ def run(s: Settings, store=None) -> RunResult:
         object.__setattr__(s, "period", derive_period(read_punches(s.data_dir)[0]))
     payroll = PayrollClient(s)
     snap = collect(s, payroll)
-    snap.save(s.output_dir / "raw")
+    snap.save(s.raw_dir)
     llm = Llm(s)
     res = process(s, snap, LlmReader(llm), payroll, store)
     log.info("LLM calls this run: %d", llm.calls)

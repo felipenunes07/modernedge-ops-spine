@@ -18,7 +18,7 @@ from tests.golden.extractions import FixtureReader
 
 ROOT = Path(__file__).resolve().parents[2]
 DATA = ROOT / "data"
-SNAP = ROOT / "output" / "raw"
+SNAP = ROOT / "backend" / ".cache" / "raw"
 GOLDEN = Path(__file__).parent / "golden"
 
 pytestmark = pytest.mark.skipif(not (DATA.exists() and (SNAP / "api_snapshot.json").exists()),

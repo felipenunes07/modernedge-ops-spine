@@ -15,6 +15,7 @@ from .exceptions import ExceptionLog
 from .extraction import PafExtraction
 from .names import match_building, name_score, person_tokens
 from .sources import BudgetRow, Punch, RosterRow
+from .sources import parse_date as _parse_date
 
 
 # a location code followed by its name, as PAFs print it: "BLD-05 (Bramwell House)", "LOC 12 (Annex)"
@@ -216,7 +217,7 @@ def build_employees(roster: list[RosterRow], buildings: dict[str, Building],
                                        termination_date=r.termination_date)
         if r.hire_date is None:
             log.add("hr_roster.csv", r.ref, f"{r.employee_id} has no hire date",
-                    "treated as employed before the period and past probation", 0.4)
+                    "counted as employed all period; absences held because probation cannot be checked", 0.4)
         if r.status == "TERMINATED" and not r.termination_date:
             log.add("hr_roster.csv", r.ref, "terminated with no termination date", "treated as terminated before the period", 0.5)
             emps[r.employee_id].termination_date = period_start - timedelta(days=1)
@@ -284,15 +285,6 @@ def build_employees(roster: list[RosterRow], buildings: dict[str, Building],
     return emps
 
 
-def _parse_date(text: str | None) -> date | None:
-    for fmt in ("%Y-%m-%d", "%m/%d/%Y", "%m/%d/%y"):
-        try:
-            return datetime.strptime((text or "").strip(), fmt).date()
-        except ValueError:
-            continue
-    return None
-
-
 def _hire_from_paf(paf: PafExtraction, ref: str, code_map: dict, names: list[str]) -> "Employee | None":
     loc = paf.location or paf.to_location or ""
     code = _code(loc)
@@ -302,10 +294,13 @@ def _hire_from_paf(paf: PafExtraction, ref: str, code_map: dict, names: list[str
         return None
     if code is None:
         code = next((c for c, b in code_map.items() if b == building), building)
+    said = " ".join([paf.remarks or "", *paf.other_fields, loc]).upper()
+    emp_type = "TEMP" if "TEMP" in said else "FLOATER" if ("FLOAT" in said or code == "FLOAT") else "PERMANENT"
     given, _, family = paf.employee_name.replace(".", "").rpartition(" ")
     row = RosterRow(paf.employee_id.strip().upper(), family.upper(), (given or family).split(" ")[0], "",
                     paf.job_class.strip().title(), bool(paf.union_member), "", code, "",
-                    "NIGHT" if "night" in loc.lower() else "DAY", "PERMANENT", eff, "ACTIVE", None, 0, False, "", ref)
+                    "NIGHT" if "night" in loc.lower() else "DAY" if "day" in loc.lower() else "FLEX", emp_type, eff,
+                    "ACTIVE", None, 0, False, "", ref)
     return Employee(row, {**code_map, code: building}, hire_date=eff)
 
 

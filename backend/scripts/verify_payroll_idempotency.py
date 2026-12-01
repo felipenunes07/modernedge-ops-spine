@@ -15,6 +15,7 @@ from urllib.parse import urlparse
 
 from app.clients import PayrollClient
 from app.config import Settings
+from app.payroll_writer import LIVE
 from app.pipeline import ApiSnapshot, collect, process
 from tests.golden.extractions import FixtureReader
 
@@ -22,7 +23,7 @@ ROOT = Path(__file__).resolve().parents[2]
 
 
 def live(payroll):
-    return [s for s in payroll.absences() if s["status"] in ("RECEIVED", "POSTED")]
+    return [s for s in payroll.absences() if s["status"] in LIVE]
 
 
 def main() -> int:

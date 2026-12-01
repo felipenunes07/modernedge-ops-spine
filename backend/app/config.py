@@ -48,5 +48,9 @@ class Settings:
         return date.fromordinal(nxt.toordinal() - 1)
 
     @property
+    def raw_dir(self) -> Path:
+        return Path(_env("RAW_DIR", "./.cache/raw"))
+
+    @property
     def llm_cache_dir(self) -> Path:
         return Path(_env("LLM_CACHE_DIR", "./.cache/llm"))

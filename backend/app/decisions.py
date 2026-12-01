@@ -28,9 +28,9 @@ def write_decisions_log(r, path: Path) -> None:
         groups[_group(row.issue)].append(row)
     for kind, rows in sorted(groups.items(), key=lambda kv: -len(kv[1])):
         lines.append(f"### {kind} ({len(rows)})")
-        lines.append(f"Decision: {rows[0].action_taken}.")
         for row in rows[:5]:
-            lines.append(f"- `{row.source}` `{row.record_ref}`: {row.issue}")
+            lines.append(f"- `{row.source}` `{row.record_ref}`: {row.issue}. Decision: {row.action_taken} "
+                         f"(confidence {row.confidence}).")
         if len(rows) > 5:
             lines.append(f"- and {len(rows) - 5} more in exceptions.csv")
         lines.append("")

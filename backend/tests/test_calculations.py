@@ -27,7 +27,7 @@ def test_relative_days():
 def test_stated_contact_time_must_precede_the_message():
     posted = datetime(2026, 10, 15, 13, 20)
     assert stated_time(posted, "10:32") == datetime(2026, 10, 15, 10, 32)
-    assert stated_time(posted, "14:00") == datetime(2026, 10, 14, 14, 0)
+    assert stated_time(posted, "14:00") is None
     assert stated_time(posted, None) is None
 
 
@@ -95,3 +95,20 @@ def test_bereavement_cap_counts_paid_days_only():
     rest = [AbsenceRequest(str(d), "BEREAVEMENT", d, datetime(2026, 10, 18, 9, 0), datetime(d.year, d.month, d.day, 7, 0))
             for d in days[1:]]
     assert [c.code for c in code_absences(e, [late, *rest])] == ["LTN", "BRV", "BRV", "BRV"]
+
+
+def test_on_site_ignores_the_coverers_own_earlier_shift():
+    from types import SimpleNamespace
+
+    from app.coverage import Coverage, attach_punches
+    from app.sources import Punch
+    emp = SimpleNamespace(id="E1")
+    b = SimpleNamespace(ta_sites={"SITE"})
+    c = Coverage({"posting_id": "P-1"}, "B", date(2026, 10, 2), "N", "CALLOUT", "FILLED", "", None, "W", "OT", emp)
+    punches = [Punch("1", "x", "SITE", "OUT", datetime(2026, 10, 2, 14, 58), "", "a"),
+               Punch("1", "x", "SITE", "IN", datetime(2026, 10, 2, 15, 47), "", "b")]
+    attach_punches([c], punches, {"1": emp}, {"B": b})
+    assert c.on_site == (datetime(2026, 10, 2, 15, 47), None)
+    punches.append(Punch("1", "x", "SITE", "OUT", datetime(2026, 10, 3, 0, 12), "", "c"))
+    attach_punches([c], punches, {"1": emp}, {"B": b})
+    assert c.on_site == (datetime(2026, 10, 2, 15, 47), datetime(2026, 10, 3, 0, 12))

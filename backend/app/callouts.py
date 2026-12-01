@@ -101,7 +101,7 @@ def stated_time(base: datetime, hhmm: str | None) -> datetime | None:
     except ValueError:
         return None
     t = base.replace(hour=h, minute=m, second=0)
-    return t if t <= base else t - timedelta(days=1)  # "texted me at 22:15", posted the next morning
+    return t if t <= base else None
 
 
 class PostingIndex:
@@ -154,6 +154,9 @@ def interpret(msg: Message, x: CalloutExtraction, emps: dict[str, Employee], bui
     # says the worker texted them counts. A caller's own claim about the time does not, except as a
     # second reading for a voicemail the phone system did not timestamp.
     stated = stated_time(msg.posted_at, x.stated_contact_time)
+    if x.stated_contact_time and stated is None and msg.source == "area_manager_chat":
+        ev.hold_reasons.append(f"message states contact at {x.stated_contact_time}, after it was posted: "
+                               "the day of contact is unclear")
     if stated and msg.source == "area_manager_chat":
         ev.received_at = stated
         ev.notes.append(f"notice measured from the time the manager says the worker contacted them "
@@ -183,7 +186,7 @@ def interpret(msg: Message, x: CalloutExtraction, emps: dict[str, Employee], bui
                 name_score(msg.caller, e.hr.first_name, e.hr.last_name) if msg.source == "reception_log" else 0)
         if s >= 0.6:
             scored.append((s, e))
-    n_name_matches = len(scored)
+    candidates_by_name = len(scored)
     stated_b, b_conf = match_building(x.building_text or "", list(buildings)) if x.building_text else (None, 0.0)
     probe_day = days[0] if days else base.date()
     if stated_b:
@@ -224,7 +227,7 @@ def interpret(msg: Message, x: CalloutExtraction, emps: dict[str, Employee], bui
         name_conf = best
         if best < 0.85:
             # a partial name ("Jelena", "Andre") is enough when nobody else could be meant
-            if n_name_matches == 1:
+            if candidates_by_name == 1:
                 name_conf = 0.85
                 ev.notes.append(f"'{name_text}' is a partial name, but only one employee carries it")
             elif stated_b and ev.employee.home_building(probe_day) == stated_b:
@@ -331,6 +334,8 @@ def code_events(events: list[AbsenceEvent], period: tuple[date, date]) -> None:
         if not ev.employee.employed_on(ev.date):
             ev.hold_reasons.append(f"{ev.employee.id} not employed on {ev.date}")
             continue
+        if ev.employee.hr.hire_date is None:
+            ev.hold_reasons.append(f"{ev.employee.id} has no hire date; paid-leave eligibility cannot be checked")
         if ev.employee.payroll_id is None:
             ev.hold_reasons.append(f"{ev.employee.id} has no payroll record")
         elif ev.employee.payroll_status != "ACTIVE":

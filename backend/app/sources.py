@@ -13,7 +13,7 @@ import openpyxl
 LOCAL_TZ = ZoneInfo("America/New_York")
 
 
-def _d(text: str | None) -> date | None:
+def parse_date(text: str | None) -> date | None:
     text = (text or "").strip()
     for fmt in ("%Y-%m-%d", "%m/%d/%Y", "%m/%d/%y"):
         try:
@@ -68,9 +68,9 @@ def read_roster(data_dir: Path) -> list[RosterRow]:
                 department=r["department"].strip(),
                 shift=r["shift"].strip().upper(),
                 employment_type=r["employment_type"].strip().upper(),
-                hire_date=_d(r["hire_date"]),
+                hire_date=parse_date(r["hire_date"]),
                 status=r["status"].strip().upper(),
-                termination_date=_d(r.get("termination_date")),
+                termination_date=parse_date(r.get("termination_date")),
                 sick_days_remaining=int(r[sick_col] or 0) if sick_col else 0,
                 clinic_day_used=(r[clinic_col] or "").strip().upper() == "Y" if clinic_col else False,
                 primary_language=(r.get("primary_language") or "").strip(),

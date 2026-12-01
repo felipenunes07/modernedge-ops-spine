@@ -108,12 +108,11 @@ class PayrollWriter:
         theirs = [s for s in existing if s not in ours]
         if theirs:
             # payroll already holds this absence from outside this system: adopt it, or leave it to a person
-            match = [s for s in theirs if s["code"] == code]
-            if not match:
+            if len(theirs) > 1 or theirs[0]["code"] != code:
                 self._hold(sub, f"payroll already holds {', '.join(s['code'] for s in theirs)} for this employee and "
                                 f"date, entered outside this system; computed code is {code}")
                 return
-            sub.submission_id = match[0]["submission_id"]
+            sub.submission_id = theirs[0]["submission_id"]
             self.audit.write("adopted_existing", key=sub.key, submission_id=sub.submission_id, code=code)
             for s in ours:
                 self._void(s, "payroll already holds this absence")
