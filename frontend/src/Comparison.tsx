@@ -15,7 +15,7 @@ const measures = {
 type Measure = keyof typeof measures;
 
 function unavailable(row: KpiRow, measure: Measure) {
-  if (row.figures[measure] === "") return "Pending allocation";
+  if (row.figures[measure] === "") return measure === "unbilled_coverage_dollars" ? "Pending pricing" : "Pending allocation";
   if (measure === "fill_rate" && !row.refs.fill_rate?.length) return "No postings";
   if (measure === "callout_rate" && !row.figures.scheduled_shifts) return "No shifts";
   if (measure === "gross_margin_pct" && !Number(row.figures.revenue)) return "No revenue";
@@ -44,6 +44,7 @@ export function Comparison({ rows, onOpen, onBuilding }: { rows: KpiRow[]; onOpe
       default: {
         const total = values.reduce((s, v) => s + v, 0);
         const label = measure === "revenue" ? "portfolio revenue" : "unbilled coverage";
+        if (measure === "unbilled_coverage_dollars" && ranked.some(r => r.figures[measure] === "")) { summary = "Some outstanding shifts still need pricing."; break; }
         summary = total > 0 ? `${first.building} accounts for ${pct(Number(f[measure]) / total)} of ${label}.` : `Total ${label} is ${money(total)}.`;
       }
     }

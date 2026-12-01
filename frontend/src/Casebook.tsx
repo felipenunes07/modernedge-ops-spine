@@ -1,6 +1,6 @@
 import { useState, type ReactNode } from "react";
 import { useScreenScope, caseSelection, searchResults } from "./useScreenScope";
-import { Absence, api, Coverage, Ref } from "./api";
+import { Absence, api, chargesTotal, Coverage, isBillableCoverage, Ref } from "./api";
 import { payrollOutcome, sourceName } from "./Absences";
 import { JourneyData, loadJourney, stamp } from "./Journey";
 import { CODE_LABEL, Icon, money, OpenRefs, shortDate } from "./ui";
@@ -78,7 +78,7 @@ function CaseResult({ data, onOpen }: { data: JourneyData; onOpen: OpenRefs }) {
   if (needsReview(a)) return <a className="case-outcome is-open" href={"#/review/" + a.id}>
     <small>Payroll decision</small><strong>Needs review</strong>
   </a>;
-  const charges = data.coverage.filter(c => c.billable != null || c.invoice_ref);
+  const charges = data.coverage.filter(isBillableCoverage);
   if (charges.length !== 1) return null;
   const c = charges[0];
   const value = c.invoice_ref ? c.invoiced_amount : c.billable;
@@ -108,8 +108,10 @@ function CaseSheet({ absence, onJourney, onOpen }: { absence: Absence; onJourney
   </article>;
 }
 
-function JourneySummary({ absences, coverage, month, onOpen }: {
-  absences: Absence[]; coverage: ReturnType<typeof useLoad<Coverage[]>>; month: string; onOpen: OpenRefs;
+type DispatchSummary = { eligible: number; filled: number; refs: Ref[] } | null;
+
+function JourneySummary({ absences, coverage, dispatch, month, onOpen }: {
+  absences: Absence[]; coverage: ReturnType<typeof useLoad<Coverage[]>>; dispatch: DispatchSummary; month: string; onOpen: OpenRefs;
 }) {
   const coded = absences.filter(a => a.decision === "written" && a.code);
   const codes = new Set(coded.map(a => a.code));
@@ -127,7 +129,7 @@ function JourneySummary({ absences, coverage, month, onOpen }: {
   statuses.delete("posted");
   const postings = coverage.data?.filter(c => c.status !== "CANCELLED");
   const filled = postings?.filter(c => c.status === "FILLED");
-  const billable = filled?.filter(c => c.billable != null || c.invoice_ref);
+  const billable = filled?.filter(isBillableCoverage);
   const matched = billable?.filter(c => c.invoice_ref);
   const unpaid = billable?.filter(c => !c.invoice_ref);
   const unavailable = coverage.error ? "Unavailable" : "Loading…";
@@ -139,18 +141,18 @@ function JourneySummary({ absences, coverage, month, onOpen }: {
       <div className="journey-measure metric-with-help"><a href="#/overview/workforce"><span>Article 14 coding</span><strong>{codes.size} {codes.size === 1 ? "code" : "codes"}</strong><small>{coded.length} coded decisions</small></a><MetricHelp label="Article 14 coding" value={codes.size + " distinct codes"} definition={`Count distinct payroll codes across the ${coded.length} written decisions that have a code.`} refs={coded.map(a=>({source:a.source,ref:a.source_ref}))} onOpen={onOpen}/></div>
       <div className="journey-measure metric-with-help"><a href="#/absences"><span>Payroll confirmation</span><strong>{posted} posted</strong><small>{describe(statuses) || "No other outcomes"}</small></a>
         <MetricHelp label="Payroll confirmation" value={posted + " posted"} definition="Counts absences with a written payroll decision and a final POSTED status for this service period." refs={absences.filter(a=>payrollOutcome(a).key==="posted").map(a=>({source:a.source,ref:a.source_ref}))} onOpen={onOpen}/></div>
-      <button type="button" aria-haspopup="dialog" aria-label="Dispatch coverage calculation and sources" disabled={!postings} onClick={() => onOpen("Portfolio dispatch postings", (postings ?? []).map(c => ({source:"dispatch_posting", ref:c.posting_id})), {kind:"operations",metric:"fill_rate"})}>
-        <span className="metric-inline-label">Dispatch coverage <InfoMark/></span><strong>{filled && postings ? filled.length + " / " + postings.length : unavailable}</strong><small>Filled / non-cancelled postings</small></button>
+      <button type="button" aria-haspopup="dialog" aria-label="Dispatch coverage calculation and sources" onClick={() => onOpen("Portfolio dispatch postings", dispatch?.refs ?? [], {kind:"operations",metric:"fill_rate"})}>
+        <span className="metric-inline-label">Dispatch coverage <InfoMark/></span><strong>{dispatch ? dispatch.filled + " / " + dispatch.eligible : "View rate"}</strong><small>Filled / eligible postings</small></button>
       <div className="journey-measure metric-with-help"><a href="#/billing"><span>Coverage invoiced</span><strong>{matched && billable ? matched.length + " / " + billable.length : unavailable}</strong>
-        <small>{unpaid ? money(unpaid.reduce((sum,c) => sum + Number(c.billable), 0)) + " awaiting invoice" : "Matched / billable shifts"}</small></a>
-        <MetricHelp label="Coverage invoiced" value={matched && billable ? matched.length + " / " + billable.length : unavailable} definition="Of filled coverage shifts with a calculated charge or an invoice reference, count the shifts with a matched invoice line. The amount awaiting invoice sums calculated charges on the unmatched shifts." refs={billable?.map(c=>({source:"dispatch_posting",ref:c.posting_id}))} onOpen={onOpen}/></div>
+        <small>{unpaid ? (chargesTotal(unpaid) === null ? "Pending pricing" : money(chargesTotal(unpaid)!)) + " awaiting invoice" : "Matched / billable shifts"}</small></a>
+        <MetricHelp label="Coverage invoiced" value={matched && billable ? matched.length + " / " + billable.length : unavailable} definition="Count matched invoice lines among filled shifts with billable terms or an invoice. An outstanding charge remains pending while its price is incomplete." refs={billable?.map(c=>({source:"dispatch_posting",ref:c.posting_id}))} onOpen={onOpen}/></div>
     </div>
     {coverage.error && <p role="alert">Coverage totals unavailable. <button className="case-link" onClick={coverage.reload}>Retry</button></p>}
   </section>;
 }
 
-export function Casebook({ absences, month, exceptions, onJourney, onOpen }: {
-  absences: Absence[]; month: string; exceptions?: number; onJourney: (id: number) => void; onOpen: OpenRefs;
+export function Casebook({ absences, month, dispatch, exceptions, onJourney, onOpen }: {
+  absences: Absence[]; month: string; dispatch: DispatchSummary; exceptions?: number; onJourney: (id: number) => void; onOpen: OpenRefs;
 }) {
   const [query, setQuery] = useState("");
   const [onlyReview, setOnlyReview] = useState(false);
@@ -162,11 +164,11 @@ export function Casebook({ absences, month, exceptions, onJourney, onOpen }: {
   const records = absences.filter(a => (!onlyReview || needsReview(a)) && [identity(a), a.building, a.date, a.code, a.source_ref, a.employee_id, "Case " + a.id]
     .some(part => part?.toLowerCase().includes(search))).sort((a,b) => (b.date || "").localeCompare(a.date || "") || b.id - a.id);
   const active = records.find(a => a.id === selected) ?? records[0];
-  const unpaid = coverage.data?.filter(c => c.status === "FILLED" && c.billable != null && !c.invoice_ref);
+  const unpaid = coverage.data?.filter(c => isBillableCoverage(c) && !c.invoice_ref);
   useScreenScope("callout", { ...caseSelection(active), filter: onlyReview ? "Needs review" : "All",
     status: active && payrollOutcome(active).label, ...searchResults(search, records, "matching_case_ids", a => String(a.id)) });
   return <section className="casebook">
-    <JourneySummary absences={absences} coverage={coverage} month={month} onOpen={onOpen}/>
+    <JourneySummary absences={absences} coverage={coverage} dispatch={dispatch} month={month} onOpen={onOpen}/>
     <header className="casebook-header"><h2>Call-out investigation</h2></header>
     <div className="casebook-workspace">
       <aside className="case-index" data-expanded={expanded} aria-label="Call-out register">
@@ -191,7 +193,7 @@ export function Casebook({ absences, month, exceptions, onJourney, onOpen }: {
     </div>
     <nav className="casebook-related" aria-label="Portfolio registers">
       <a href="#/absences">Payroll register <Icon name="arrow" size={12}/></a><a href="#/review">{reviewCount} awaiting review <Icon name="arrow" size={12}/></a>
-      <a href="#/billing">{unpaid ? money(unpaid.reduce((sum,c) => sum + Number(c.billable), 0)) + " unbilled across portfolio" : "Coverage billing"} <Icon name="arrow" size={12}/></a>
+      <a href="#/billing">{unpaid ? (chargesTotal(unpaid) === null ? "Pending pricing" : money(chargesTotal(unpaid)!)) + " unbilled across portfolio" : "Coverage billing"} <Icon name="arrow" size={12}/></a>
       <a href="#/quality">{exceptions != null ? exceptions + " data exceptions" : "Data quality"} <Icon name="arrow" size={12}/></a>
     </nav>
   </section>;

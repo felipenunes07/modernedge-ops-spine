@@ -35,7 +35,7 @@ def billable_amount(rate: Decimal, overtime: bool, burden: Decimal, markup: Deci
 def stored_calculation(row: dict, terms: dict | None) -> dict:
     """Reconcile a stored shift to the agreement in force on its service date."""
     overtime = row.get("fill_type") == "OT"
-    factor = (OT_MULTIPLIER if overtime else Decimal(1)) if row.get("fill_type") else None
+    factor = {"OT": OT_MULTIPLIER, "STANDARD": Decimal(1)}.get(row.get("fill_type"))
     result = {"hours": str(HOURS), "multiplier": str(factor) if factor is not None else None,
               "markup": None, "document": None, "computed": None}
     if not isinstance(terms, dict) or terms.get("coverage_billable") is not True or not isinstance(row.get("date"), date):
@@ -184,7 +184,12 @@ def build_coverage(postings: list[dict], site_building: dict[str, str], building
                             "costed as overtime as dispatched", 0.7)
             t = buildings[b].terms if b else None
             if t and t.coverage_billable:
-                c.billable = billable_amount(c.base_rate, c.overtime, c.burden, t.markup_on(d) or Decimal(0))
+                markup = t.markup_on(d)
+                if markup is None or fill not in {"STANDARD", "OT"} or c.burden is None:
+                    log.add("dispatch/postings", c.id, "coverage price lacks a verified markup, fill type or burden",
+                            "contract amount withheld until the missing inputs are resolved", 0.3)
+                else:
+                    c.billable = billable_amount(c.base_rate, c.overtime, c.burden, markup)
         out.append(c)
     return out
 
@@ -208,7 +213,7 @@ def attach_punches(cov: list[Coverage], punches: list[Punch], badges: dict[str, 
 
 def match_invoices(cov: list[Coverage], lines: list[InvoiceLine], buildings: dict[str, Building],
                    period: str, log: ExceptionLog) -> None:
-    """Coverage invoice lines -> postings: by '(ref P-...)' first, then by building, date, shift, name, amount."""
+    """Match the cited dispatch ID first, then compare building, date, shift, name and amount."""
     by_id = {c.id: c for c in cov}
     names = list(buildings)
     taken: set[str] = set()
@@ -266,8 +271,8 @@ def _link(c: Coverage, l: InvoiceLine, taken: set[str], log: ExceptionLog) -> No
         log.add(f"{l.entity}/INV_REG", l.ref,
                 f"billed {l.amount} for {c.id}; agreement formula gives {c.billable}", "billed amount left as invoiced", 0.9)
     if c.billable is None:
-        log.add(f"{l.entity}/INV_REG", l.ref, f"coverage billed for {c.id} at a building where coverage is not billable",
-                "flagged", 0.8)
+        log.add(f"{l.entity}/INV_REG", l.ref, f"invoice for {c.id} has no comparable calculated contract amount",
+                "invoice kept; check contract billability and pricing inputs", 0.8)
 
 
 def fmt_t(t: datetime | None) -> str:

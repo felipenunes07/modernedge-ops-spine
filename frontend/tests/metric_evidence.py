@@ -153,10 +153,13 @@ def check(base, api, channel):
         ref = site["refs"]["revenue"][0]
         source = page.request.post(api + "/api/sources/batch", data={"refs":[ref]}).json()[0]
         cash = f'\u0024{Decimal(str(source["data"]["amount"])):,.2f}'
-        answer = {"answerable":True,"answer":f'| Record | Invoice amount | Comparison |\n|---|---|---|\n| {ref["source"]}:{ref["ref"]} | {cash} | $987,654,321.99 |',
-                  "citations":[ref],"rejected_citations":[],"queries":[]}
+        claim = f"The verified invoice amount is {cash}."
+        answer = {"answerable":True,"answer":f'{claim}\nThe invoice line appears below.\n\n| Record | Invoice amount | Comparison |\n|---|---|---|\n| {ref["source"]}:{ref["ref"]} | {cash} | $987,654,321.99 |',
+                  "citations":[ref],"rejected_citations":[],"queries":[],
+                  "verified_values":[{"text":cash,"context":claim,"refs":[ref]}]}
         page.route("**/api/chat", lambda route: route.fulfill(json=answer))
         page.get_by_role("button",name="Send question",exact=True).click()
+        expect(page.locator(".answer-prose p .answer-inline-source").filter(has_text=cash)).to_have_count(1)
         expect(page.locator("td .answer-inline-source").filter(has_text=re.compile("^" + re.escape(cash) + "$"))).to_have_count(1)
         expect(page.locator("td .answer-inline-source").filter(has_text="$987,654,321.99")).to_have_count(0)
         page.locator("td .answer-inline-source").filter(has_text=re.compile("^" + re.escape(cash) + "$")).click()

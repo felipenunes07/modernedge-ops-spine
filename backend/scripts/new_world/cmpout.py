@@ -30,10 +30,12 @@ def rows(p: Path, f=lambda s: s):
     return Counter(tuple(f(c) for c in r) for r in csv.reader(io.StringIO(p.read_text(encoding="utf-8"))))
 
 
+ok = True
 for name in ("kpis_by_building.csv", "ar_aging.csv", "exceptions.csv"):
     want, got = rows(G / name, T), rows(OUT / name)
     print(f"{name:22s} golden {sum(want.values()):3d} rows  new {sum(got.values()):3d}  identical: {want == got}")
     if want != got:
+        ok = False
         for r in (want - got):
             print("   only golden:", r)
         for r in (got - want):
@@ -41,8 +43,12 @@ for name in ("kpis_by_building.csv", "ar_aging.csv", "exceptions.csv"):
 notes_g = sorted(T(p.name) for p in (G / "backup_notes").glob("*"))
 notes_n = sorted(p.name for p in (OUT / "backup_notes").glob("*"))
 print("backup notes", len(notes_g), len(notes_n), "same names:", notes_g == notes_n)
-diff = [n for n in notes_n if (OUT / "backup_notes" / n).read_text(encoding="utf-8") !=
-        T(next(p for p in (G / "backup_notes").glob("*") if T(p.name) == n).read_text(encoding="utf-8"))]
+expected_notes = {T(p.name): T(p.read_text(encoding="utf-8")) for p in (G / "backup_notes").glob("*")}
+diff = [n for n in notes_n if (OUT / "backup_notes" / n).read_text(encoding="utf-8") != expected_notes.get(n)]
+ok = ok and notes_g == notes_n and not diff
 print("backup notes with different text:", diff[:5])
 sub = list(csv.DictReader(io.StringIO((OUT / "payroll_submissions.csv").read_text(encoding="utf-8"))))
 print("payroll_submissions.csv rows:", len(sub), "decisions:", Counter(r.get("decision") for r in sub))
+
+if not ok:
+    raise SystemExit(1)

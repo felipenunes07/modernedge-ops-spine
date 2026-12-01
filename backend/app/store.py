@@ -42,6 +42,7 @@ CREATE TABLE IF NOT EXISTS absence (
   date date, shift text, building text, kind text, code text, rule text, decision text, submission_id text,
   final_status text, reason text, confidence numeric, received_at timestamp, received_basis text,
   message text, summary text, notes jsonb, duplicates jsonb, posting_id text);
+ALTER TABLE absence ADD COLUMN IF NOT EXISTS review_token uuid NOT NULL DEFAULT gen_random_uuid();
 CREATE TABLE IF NOT EXISTS coverage (
   posting_id text PRIMARY KEY, building text, date date, shift text, reason text, status text,
   absent_text text, absent_employee_id text, position text, worker_id text, covering_employee_id text,
@@ -114,8 +115,9 @@ class Store:
         with self.connect() as c:
             rows = c.execute("SELECT DISTINCT ON (source, source_ref, date, employee_id) source, source_ref, date, "
                              "coalesce(employee_id, ''), action, code, note FROM review_action "
-                             "WHERE action IN ('approve', 'reject') "
-                             "ORDER BY source, source_ref, date, employee_id, at DESC").fetchall()
+                             "WHERE action = 'reject' OR (action = 'approve' AND split_part(result, ' ', 1) = 'written' "
+                             "AND NOT starts_with(result, 'written (payroll rejected:')) "
+                             "ORDER BY source, source_ref, date, employee_id, at DESC, id DESC").fetchall()
         return {(r[0], r[1], r[2].isoformat() if r[2] else "", r[3]): {"action": r[4], "code": r[5], "note": r[6]}
                 for r in rows}
 
@@ -135,7 +137,9 @@ class Store:
                 [(*row[:-1], Jsonb(row[-1])) for row in shift_roster(r)])
             written = sum(1 for s in r.submissions if s.decision == "written")
             summary = {
-                "absences": len(r.submissions), "written": written, "held": len(r.submissions) - written,
+                "absences": len(r.submissions), "written": written,
+                "held": sum(s.decision == "held_for_review" for s in r.submissions),
+                "rejected": sum(s.decision == "rejected" for s in r.submissions),
                 "exceptions": len(r.exceptions.rows), "payroll_mode": r.settings.payroll_mode,
                 "ties_ok": all(t.ok for t in r.ties if t.exact)}
             cur.execute("INSERT INTO run (period, summary) VALUES (%s, %s) RETURNING id",
@@ -331,7 +335,7 @@ def shift_roster(r):
         e = r.badges.get(p.badge)
         if e:
             punches_by_emp.setdefault(e.id, []).append(p)
-    absences = {(ev.employee.id, ev.date): ev for ev in r.events if ev.employee and ev.date}
+    absences = {(ev.employee.id, ev.date): ev for ev in r.events if ev.employee and ev.date and not ev.rejected}
     subs = {id(sub.event): sub for sub in r.submissions}
     cov_by_key: dict[tuple, list] = {}
     for c in r.coverage:

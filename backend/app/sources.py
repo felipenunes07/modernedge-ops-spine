@@ -40,11 +40,12 @@ class RosterRow:
     hire_date: date
     status: str
     termination_date: date | None
-    sick_days_remaining: int | None  # None: the roster has no balance column
-    clinic_day_used: bool
+    sick_days_remaining: int | None
+    clinic_day_used: bool | None
     primary_language: str
     ref: str
     balance_as_of: date | None = None  # from the column name, e.g. sick_days_remaining_2026_10_01
+    clinic_balance_year: int | None = None
 
     @property
     def full_name(self) -> str:
@@ -67,11 +68,16 @@ def norm_dept(text: str | None) -> str:
     return t.lstrip("0") or t if t.isdigit() else t
 
 
-def _int(text: str | None) -> int:
-    try:
-        return int(float((text or "0").strip() or 0))
-    except ValueError:
-        return 0
+def _sick_balance(text: str) -> int | None:
+    value = text.strip()
+    return int(value.split(".")[0]) if re.fullmatch(r"[0-9]+(?:\.0+)?", value) else None
+
+
+def _clinic_used(text: str) -> bool | None:
+    value = text.strip().upper()
+    if value in TRUE_WORDS:
+        return True
+    return False if value in {"N", "NO", "FALSE", "F", "0"} else None
 
 
 ROSTER_REQUIRED = ("employee_id", "last_name", "first_name", "job_class", "union_member", "home_location",
@@ -98,15 +104,22 @@ def balances_for_period(rows: list[RosterRow], period_start: date, issues: list[
     """Balances are per calendar year (14.3, 14.4): a balance dated in an earlier year than the period is the
     new year's full entitlement. A roster with no balance column is reported; its sick absences are held."""
     if any(r.sick_days_remaining is None for r in rows):
-        issues.append("hr_roster.csv has no sick_days_remaining column: paid-sick eligibility cannot be checked")
-        return rows
+        issues.append("Some sick_days_remaining values are unknown; cases that need this balance require review.")
     stale = {r.balance_as_of for r in rows if r.balance_as_of and r.balance_as_of.year < period_start.year}
-    if not stale:
+    reset_clinic = any(r.clinic_balance_year and r.clinic_balance_year < period_start.year for r in rows)
+    if not stale and not reset_clinic:
         return rows
-    issues.append(f"sick and clinic balances are dated {min(stale)}, before {period_start.year}: "
-                  f"reset to the {period_start.year} entitlement ({SICK_DAYS_PER_YEAR} sick days, clinic day unused)")
-    return [replace(r, sick_days_remaining=SICK_DAYS_PER_YEAR, clinic_day_used=False)
-            if r.balance_as_of and r.balance_as_of.year < period_start.year else r for r in rows]
+    issues.append(f"Reset documented prior-year leave balances to the {period_start.year} annual entitlement.")
+    updated = []
+    for row in rows:
+        sick = row.sick_days_remaining
+        clinic = row.clinic_day_used
+        if sick is not None and row.balance_as_of in stale:
+            sick = SICK_DAYS_PER_YEAR
+        if clinic is not None and row.clinic_balance_year and row.clinic_balance_year < period_start.year:
+            clinic = False
+        updated.append(replace(row, sick_days_remaining=sick, clinic_day_used=clinic))
+    return updated
 
 
 def read_roster(data_dir: Path, issues: list[str] | None = None) -> list[RosterRow]:
@@ -133,9 +146,19 @@ def read_roster(data_dir: Path, issues: list[str] | None = None) -> list[RosterR
         except ValueError:
             return None
 
+    sick_col = next((k for k in reader.fieldnames if k.startswith("sick_days_remaining")), None)
+    clinic_col = next((k for k in reader.fieldnames if k.startswith("clinic_day_used")), None)
+    clinic_year = re.search(r"_(\d{4})(?:_|$)", clinic_col or "")
+    for name, col in (("sick_days_remaining", sick_col), ("clinic_day_used", clinic_col)):
+        if col is None and issues is not None:
+            issues.append(f"hr_roster.csv has no {name} column")
     for i, r in enumerate(rows, start=2):
-        sick_col = next((k for k in r if k.startswith("sick_days_remaining")), None)
-        clinic_col = next((k for k in r if k.startswith("clinic_day_used")), None)
+        sick = _sick_balance(r[sick_col]) if sick_col else None
+        clinic = _clinic_used(r[clinic_col]) if clinic_col else None
+        if issues is not None:
+            for col, value in ((sick_col, sick), (clinic_col, clinic)):
+                if col and value is None:
+                    issues.append(f"hr_roster.csv:{i}: {col} is blank or invalid; balance unknown")
         etype = r["employment_type"].upper()
         out.append(RosterRow(
             employee_id=r["employee_id"].upper(),
@@ -152,11 +175,12 @@ def read_roster(data_dir: Path, issues: list[str] | None = None) -> list[RosterR
             hire_date=when(r["hire_date"]),
             status=r["status"].upper(),
             termination_date=when(r.get("termination_date")),
-            sick_days_remaining=_int(r[sick_col]) if sick_col else None,
-            clinic_day_used=flag(r[clinic_col]) if clinic_col else False,
+            sick_days_remaining=sick,
+            clinic_day_used=clinic,
             primary_language=r.get("primary_language", ""),
             ref=f"hr_roster.csv:{i}",
             balance_as_of=_as_of(sick_col),
+            clinic_balance_year=int(clinic_year[1]) if clinic_year else None,
         ))
     balance_dates = sorted({row.balance_as_of.isoformat() for row in out if row.balance_as_of})
     observe.input_record(path, "CSV · HR roster", len(out), 0, issues or [], headers=headers, delimiter=delimiter,
@@ -444,32 +468,52 @@ class BudgetRow:
     employee: str
     shift: str
     status: str
-    weekly_hours: Decimal
-    rate: Decimal
+    weekly_hours: Decimal | None
+    rate: Decimal | None
     ref: str
 
 
-def read_labor_budget(data_dir: Path) -> list[BudgetRow]:
+def read_labor_budget(data_dir: Path, issues: list[tuple[str, str]] | None = None) -> list[BudgetRow]:
     path = next((data_dir / "labor_budget").glob("*.xlsx"), None)
     if not path:
         return []
     observe.input_record(path, "XLSX · labor budget")
-    ws = openpyxl.load_workbook(path, data_only=False).worksheets[0]
-    rows = list(ws.iter_rows(values_only=True))
+    workbook = openpyxl.load_workbook(path, data_only=True, read_only=True)
+    try:
+        ws = workbook.worksheets[0]
+        rows = list(ws.iter_rows(values_only=True))
+    finally:
+        workbook.close()
     start = next((i for i, r in enumerate(rows) if r and _col_key(r[0]) == "building"), None)
     if start is None:
         observe.input_record(path, "XLSX · labor budget", 0, None, ["Missing Building header."])
         return []
     out = []
+    warnings = []
     for n, r in enumerate(rows[start + 1:], start=start + 2):
-        if not r or not r[0] or not r[2]:  # blank or subtotal rows
+        if len(r) < 3 or not r[0] or not str(r[2] or "").strip():  # blank or subtotal rows
             continue
+        r = r + (None,) * max(0, 7 - len(r))
+        numbers = []
+        for letter, value in zip(("F", "G"), r[5:7]):
+            try:
+                number = Decimal(str(value))
+                if not number.is_finite():
+                    raise ValueError
+            except (ArithmeticError, ValueError):
+                number = None
+                ref = f"{path.name}:{letter}{n}"
+                issue = "No numeric budget value; a formula may lack a saved result."
+                warnings.append(f"{ref}: {issue}")
+                if issues is not None:
+                    issues.append((ref, issue))
+            numbers.append(number)
         out.append(BudgetRow(
             building_text=str(r[0]).strip(), position=str(r[1]).strip(), employee=str(r[2]).strip(),
             shift=str(r[3]).strip(), status=str(r[4]).strip(),
-            weekly_hours=Decimal(str(r[5] or 0)), rate=Decimal(str(r[6] or 0)),
+            weekly_hours=numbers[0], rate=numbers[1],
             ref=f"{path.name}:{n}",
         ))
-    observe.input_record(path, "XLSX · labor budget", len(out), 0, headers=[str(h) for h in rows[start] if h is not None],
+    observe.input_record(path, "XLSX · labor budget", len(out), 0, issues=warnings, headers=[str(h) for h in rows[start] if h is not None],
                          sheet=ws.title)
     return out

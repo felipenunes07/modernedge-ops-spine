@@ -155,8 +155,9 @@ class PayrollWriter:
         ev = sub.event
         emp_id, d = ev.employee.payroll_id, ev.date.isoformat()
         code = ev.coded.code
+        received = ev.received_at.strftime("%m/%d %H:%M") if ev.received_at else "time unavailable"
         body = {"employee_id": emp_id, "date": d, "code": code, "hours": 8,
-                "note": f"{sub.key} {ev.message.source} {ev.message.ref} | received {ev.received_at:%m/%d %H:%M} | "
+                "note": f"{sub.key} {ev.message.source} {ev.message.ref} | received {received} | "
                         f"{ev.coded.rule}"}
 
         if self._resolve_existing(sub, self._live(emp_id, d), code):

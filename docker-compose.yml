@@ -16,7 +16,7 @@ x-backend: &backend
     DISPATCH_URL: ${DISPATCH_URL:-http://host.docker.internal:8082}
     FINANCE_URL: ${FINANCE_URL:-http://host.docker.internal:8083}
     ANTHROPIC_API_KEY: ${ANTHROPIC_API_KEY:-}
-    PAYROLL_MODE: ${PAYROLL_MODE:-live}
+    PAYROLL_MODE: ${PAYROLL_MODE-live}
     PERIOD: ${PERIOD:-}
     WORKSPACE_NAME: ${WORKSPACE_NAME:-}
   volumes:

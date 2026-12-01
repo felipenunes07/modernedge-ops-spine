@@ -143,7 +143,8 @@ class Attempt:
         buildings = [k.row() for k in result.kpis.values()]
         # Store whole cents from the scored CSV values so repeated runs compare exactly.
         summary = {**summary, "total_revenue_cents": sum(int(Decimal(b["revenue"]) * 100) for b in buildings),
-                   "unbilled_coverage_cents": sum(int(Decimal(b["unbilled_coverage_dollars"]) * 100) for b in buildings)}
+                   "unbilled_coverage_cents": (sum(int(Decimal(b["unbilled_coverage_dollars"]) * 100) for b in buildings)
+                                              if all(b["unbilled_coverage_dollars"] != "" for b in buildings) else None)}
         self.detail["summary"] = summary
         previous = self.previous
         if previous and previous["period"] == result.settings.period:

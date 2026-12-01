@@ -64,6 +64,46 @@ def test_invented_citations_are_dropped(db):
     assert bad == [{"source": "invoice_line", "ref": "NOPE#9"}]
 
 
+@pytest.mark.parametrize("draft,projection,expected", [
+    ("QA/INV-72#1 totals $72,500.", "amount", False),
+    ("O valor faturado foi 72500.", "amount", False),
+    ("O valor foi setenta e dois mil e quinhentos dólares.", "amount", False),
+    ("QA/INV-72#1 totals $72,400.", "amount", True),
+    ("QA/INV-72#1 totals US$ 72.400,00.", "amount", True),
+    ("QA/INV-72#1 totals $72,500.", "amount + 100 AS amount", False),
+    ("QA/INV-73#1 totals $72,400.", "amount", False),
+    ("The total is $72,408.65.", "sum", True),
+    ("The total is $72,409.65.", "sum", False),
+])
+def test_model_money_is_bound_to_the_queried_records(db, monkeypatch, draft, projection, expected):
+    from app import chat
+    from app.config import Settings
+
+    refs = [{"source": "invoice_line", "ref": ref} for ref in ("QA/INV-72#1", "QA/INV-73#1")]
+    with psycopg.connect(db) as conn:
+        for ref, amount in zip(refs, ("72400.00", "8.65")):
+            conn.execute("INSERT INTO source_record VALUES ('invoice_line', %s, '{}') ON CONFLICT DO NOTHING", [ref["ref"]])
+            conn.execute("INSERT INTO invoice_line(ref,entity,amount) VALUES (%s,'QA',%s) ON CONFLICT DO NOTHING", [ref["ref"], amount])
+    if projection == "sum":
+        query = """SELECT sum(amount) AS total_amount, json_agg(json_build_object('source','invoice_line','ref',ref)) AS refs
+                   FROM invoice_line WHERE entity='QA'"""
+    else:
+        query = f"SELECT 'invoice_line' AS source, ref, {projection} FROM invoice_line WHERE entity='QA'"
+    model = Mock()
+    model.beta.messages.create.side_effect = [
+        SimpleNamespace(stop_reason="tool_use", content=[SimpleNamespace(type="tool_use", id="invoice", input={"query":query})]),
+        SimpleNamespace(stop_reason="end_turn", content=[SimpleNamespace(type="text", text=json.dumps(
+            {"answerable":True, "answer":draft, "citations":refs}))])]
+    monkeypatch.setattr(chat.anthropic, "Anthropic", lambda **kwargs: model)
+    res = chat.ask(Settings(database_url=db, anthropic_api_key="test"), "Quanto foi faturado?")
+    assert res["answerable"] is expected
+    if expected:
+        links = res["verified_values"]
+        assert len(links) == 1 and links[0]["refs"] == (refs if projection == "sum" else refs[:1])
+    else:
+        assert draft not in res["answer"] and not res["citations"]
+
+
 def test_question_keeps_its_screen_scope_and_still_requires_verified_records(db, monkeypatch):
     from app import chat
     from app.config import Settings

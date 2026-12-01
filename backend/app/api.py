@@ -13,12 +13,13 @@ from pydantic import BaseModel
 
 from . import chat
 from . import screen_lookup
+from .source_keys import RESOLVED_SOURCES
 from .closeout import router as close_router
 from .definitions import router as definitions_router
 from .run_control import router as runs_router
 from .run_operations import Busy, acquire
 from .coverage import stored_calculation
-from .absence_rules import elapsed
+from .absence_rules import elapsed, review_balance_problem
 from .clients import PayrollClient
 from .config import Settings
 from .payroll_writer import Audit, PayrollWriter, Submission, absence_key
@@ -134,12 +135,11 @@ class RefList(BaseModel):
 def stored_sources(pairs):
     # Keep the original document unchanged. Its independently stored balance can
     # differ from the face amount after a payment has been applied.
-    rows = q("""
-        SELECT s.source, s.ref, s.data, a.open_amount::text AS open_amount
-        FROM source_record s
+    rows = q(RESOLVED_SOURCES + """
+        SELECT r.source, r.ref, s.data, a.open_amount::text AS open_amount
+        FROM resolved r JOIN source_record s ON (s.source,s.ref)=(r.source,r.stored_ref)
         LEFT JOIN ar_item a ON s.source='ar_document'
           AND a.entity=s.data->>'entity' AND a.doc_no=s.data->>'doc_no'
-        WHERE (s.source, s.ref) IN (SELECT * FROM unnest(%s::text[], %s::text[]))
         """, [[p[0] for p in pairs], [p[1] for p in pairs]])
     for row in rows:
         balance = row.pop("open_amount")
@@ -172,7 +172,8 @@ def absences(decision: str | None = None):
 def review_queue():
     return {
         "absences": q("SELECT a.*, (SELECT json_agg(r ORDER BY r.at) FROM review_action r WHERE r.source = a.source "
-                      "AND r.source_ref = a.source_ref AND r.date IS NOT DISTINCT FROM a.date) AS actions "
+                      "AND r.source_ref = a.source_ref AND r.date IS NOT DISTINCT FROM a.date "
+                      "AND r.employee_id = COALESCE(a.employee_id, '')) AS actions "
                       "FROM absence a WHERE a.decision IN ('held_for_review', 'deciding') ORDER BY a.date"),
         "low_confidence_exceptions": q("SELECT * FROM exception WHERE confidence < %s ORDER BY confidence, source",
                                        [settings.review_threshold]),
@@ -183,17 +184,7 @@ class ReviewDecision(BaseModel):
     action: str  # approve | reject
     code: str | None = None
     note: str = ""
-
-
-def claim_for_review(absence_id: int) -> dict | None:
-    """Move a held absence to 'deciding' in one statement, so two reviewers cannot both write it."""
-    rows = q("UPDATE absence SET decision = 'deciding' WHERE id = %s AND decision = 'held_for_review' RETURNING *",
-             [absence_id])
-    return rows[0] if rows else None
-
-
-def release_claim(absence_id: int) -> None:
-    q("UPDATE absence SET decision = 'held_for_review' WHERE id = %s AND decision = 'deciding' RETURNING id", [absence_id])
+    review_token: str | None = None
 
 
 @app.post("/api/review/{absence_id}")
@@ -202,35 +193,43 @@ def review(absence_id: int, body: ReviewDecision):
         lock = acquire(settings.database_url, shared=True)
     except Busy as exc:
         raise HTTPException(409, str(exc)) from exc
-    with lock:
-        return _review_while_locked(absence_id, body)
+    with lock, lock.transaction():
+        return _review_while_locked(lock, absence_id, body)
 
 
-def _review_while_locked(absence_id: int, body: ReviewDecision):
+def _review_while_locked(conn, absence_id: int, body: ReviewDecision):
     if body.action not in ("approve", "reject") or (body.action == "approve" and not body.code):
         raise HTTPException(422, "action must be reject, or approve with a code")
-    a = claim_for_review(absence_id)
+    if not body.review_token:
+        raise HTTPException(409, "Reload the review queue and check the current case before submitting.")
+    a = conn.execute("SELECT * FROM absence WHERE id=%s AND review_token::text=%s "
+                     "AND decision='held_for_review' FOR UPDATE SKIP LOCKED",
+                     [absence_id, body.review_token]).fetchone()
     if a is None:
-        current = q("SELECT decision FROM absence WHERE id = %s", [absence_id])
-        raise HTTPException(404 if not current else 409,
-                            "no such absence" if not current else f"absence is already {current[0]['decision']}")
+        raise HTTPException(409, "This review has changed. Reload the queue before submitting a decision.")
+    if body.action == "approve" and a["payroll_id"] is not None:
+        locked = conn.execute("SELECT pg_try_advisory_xact_lock(1, %s) AS ok", [a["payroll_id"]]).fetchone()["ok"]
+        if not locked:
+            raise HTTPException(409, "Another review is checking this employee's leave balance. Reload and retry.")
     try:
-        return _decide(absence_id, a, body)
+        return _decide(conn, a, body)
     except HTTPException:
-        release_claim(absence_id)
         raise
-    except Exception as e:  # payroll down or refused: nothing half-done stays claimed
-        release_claim(absence_id)
+    except Exception as e:
         raise HTTPException(502, f"payroll could not be reached: {e}") from e
 
 
-def _decide(absence_id: int, a: dict, body: ReviewDecision):
+def _decide(conn, a: dict, body: ReviewDecision):
     if body.action == "reject":
-        _record(a, "reject", None, body.note, None, "not written")
-        _set(absence_id, "rejected", None, None, f"rejected in review: {body.note}")
+        _record(conn, a, "reject", None, body.note, None, "not written")
+        _set(conn, a["id"], "rejected", None, None, f"rejected in review: {body.note}")
         return {"result": "rejected"}
     if not (a["payroll_id"] and a["date"]):
         raise HTTPException(422, "absence has no payroll employee or date; it cannot be written")
+    body.code = body.code.strip().upper()
+    problem = review_balance_problem(lambda sql, params: conn.execute(sql, params).fetchall(), a, body.code)
+    if problem:
+        raise HTTPException(409, problem)
     if body.code != a["code"] and not body.note.strip():
         raise HTTPException(422, f"the rules propose {a['code']}; a different code needs a note saying why")
     payroll = PayrollClient(settings)
@@ -240,7 +239,7 @@ def _decide(absence_id: int, a: dict, body: ReviewDecision):
     ev = SimpleNamespace(
         employee=SimpleNamespace(payroll_id=a["payroll_id"]), date=a["date"],
         coded=SimpleNamespace(code=body.code, rule=f"approved in review: {body.note}"[:120]),
-        received_at=a["received_at"] or datetime.combine(a["date"], datetime.min.time()),
+        received_at=a["received_at"],
         message=SimpleNamespace(source=a["source"], ref=a["source_ref"]))
     sub = Submission(ev, absence_key(a["source"], a["source_ref"], a["date"].isoformat(), a["payroll_id"]), "written")
     writer = PayrollWriter(payroll, Audit(settings.output_dir / "payroll_audit.jsonl", store),
@@ -248,27 +247,25 @@ def _decide(absence_id: int, a: dict, body: ReviewDecision):
     writer.write(sub)
     if sub.decision == "written":
         writer.settle([sub])
-        _set(absence_id, "written", sub.submission_id, sub.final_status, f"approved in review: {body.note}", body.code)
-    else:
-        release_claim(absence_id)
-    _record(a, "approve", body.code, body.note, sub.submission_id, sub.decision + (f" ({sub.reason})" if sub.reason else ""))
+        if sub.final_status in {"REJECTED", "VOIDED"}:
+            sub.decision = "held_for_review"
+        _set(conn, a["id"], sub.decision, sub.submission_id, sub.final_status,
+             sub.reason if sub.decision == "held_for_review" else f"approved in review: {body.note}", body.code)
+    _record(conn, a, "approve", body.code, body.note, sub.submission_id, sub.decision + (f" ({sub.reason})" if sub.reason else ""))
     return {"result": sub.decision, "submission_id": sub.submission_id, "final_status": sub.final_status,
             "reason": sub.reason}
 
 
-def _record(a, action, code, note, submission_id, result):
-    with psycopg.connect(settings.database_url) as c:
-        c.execute("INSERT INTO review_action (source, source_ref, date, employee_id, action, code, note, submission_id, "
-                  "result) VALUES (%s,%s,%s,%s,%s,%s,%s,%s,%s)",
-                  [a["source"], a["source_ref"], a["date"], a["employee_id"] or "", action, code, note, submission_id,
-                   result])
+def _record(c, a, action, code, note, submission_id, result):
+    c.execute("INSERT INTO review_action (source, source_ref, date, employee_id, action, code, note, submission_id, "
+              "result) VALUES (%s,%s,%s,%s,%s,%s,%s,%s,%s)",
+              [a["source"], a["source_ref"], a["date"], a["employee_id"] or "", action, code, note, submission_id, result])
 
 
-def _set(absence_id, decision, submission_id, final_status, reason, code=None):
-    with psycopg.connect(settings.database_url) as c:
-        c.execute("UPDATE absence SET decision = %s, submission_id = %s, final_status = %s, reason = %s, "
-                  "code = COALESCE(%s, code) WHERE id = %s",
-                  [decision, submission_id, final_status, reason, code, absence_id])
+def _set(c, absence_id, decision, submission_id, final_status, reason, code=None):
+    c.execute("UPDATE absence SET decision = %s, submission_id = %s, final_status = %s, reason = %s, "
+              "code = COALESCE(%s, code), review_token=gen_random_uuid() WHERE id = %s",
+              [decision, submission_id, final_status, reason, code, absence_id])
 
 
 @app.get("/api/exceptions")
@@ -279,7 +276,8 @@ def exceptions():
 
 
 def _coverage_rows(where, params, order):
-    sql = """SELECT c.*, s.data AS stored_terms FROM coverage c
+    sql = """SELECT c.*, b.coverage_billable, s.data AS stored_terms FROM coverage c
+             LEFT JOIN building b ON b.name=c.building
              LEFT JOIN source_record s ON s.source = 'contract' AND s.ref = c.building"""
     rows = q(sql + where + order, params)
     for row in rows:

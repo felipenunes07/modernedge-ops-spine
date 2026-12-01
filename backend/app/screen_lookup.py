@@ -57,7 +57,8 @@ def unbilled_postings(screen, query):
         return reply("Select a building or refresh the coverage register.")
     rows = query("""SELECT c.posting_id,c.date,c.billable,s.ref FROM coverage c
                     LEFT JOIN source_record s ON s.source='dispatch_posting' AND s.ref=c.posting_id
-                    WHERE c.billable IS NOT NULL AND c.invoice_ref IS NULL
+                    LEFT JOIN building b ON b.name=c.building
+                    WHERE c.status='FILLED' AND (b.coverage_billable OR c.billable IS NOT NULL) AND c.invoice_ref IS NULL
                       AND (SELECT period FROM run ORDER BY id DESC LIMIT 1)=%s
                       AND (%s::text IS NULL OR c.building=%s)
                       AND (%s::text[] IS NULL OR c.posting_id=ANY(%s::text[]))
@@ -66,6 +67,10 @@ def unbilled_postings(screen, query):
         return reply("There are no priced, unbilled postings to cite for this period and selection.")
     if any(r["ref"] is None for r in rows):
         return reply("Some dispatch source records are unavailable for these shifts.")
+    unpriced = [row for row in rows if row["billable"] is None]
+    if unpriced:
+        refs = [{"source": "dispatch_posting", "ref": row["ref"]} for row in unpriced[:15]]
+        return reply(f"{len(unpriced)} unbilled posting(s) have incomplete pricing. The total is pending.", refs)
     total = sum(Decimal(str(row["billable"])) for row in rows)
     lines = [f"{site or 'All buildings'} has ${total:,.2f} in unbilled coverage across {len(rows)} priced shifts.",
              "", "| Posting | Shift date | Contract charge |", "| --- | --- | --- |"]

@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState } from "react";
 import { ScreenScope, useScreenScope, caseSelection, searchResults } from "./useScreenScope";
-import { Absence, api, ExceptionRow, RunInfo } from "./api";
+import { Absence, api, ApiError, ExceptionRow, RunInfo } from "./api";
 import { payrollOutcome, sourceName } from "./Absences";
 import { confidence, ExtractionFacts, loadJourney, PayrollHistory, stamp } from "./Journey";
 import { Card, Code, CODE_LABEL, Icon, OpenRefs, PageHead, SourcesLink, shortDate } from "./ui";
@@ -22,7 +22,7 @@ function caseType(a: Absence): CaseType {
 }
 
 function draftKey(a: Absence) {
-  return JSON.stringify([a.id, a.source, a.source_ref, a.employee_id, a.date, a.code]);
+  return JSON.stringify([a.id, a.source, a.source_ref, a.employee_id, a.date, a.shift, a.code, a.review_token]);
 }
 
 function CaseFile({ a, draft, onDraft, onDone, onOpen, onJourney, onReload, mode, onBusy }: {
@@ -38,27 +38,26 @@ function CaseFile({ a, draft, onDraft, onDone, onOpen, onJourney, onReload, mode
   const hasOverride = !!draft.code && draft.code !== a.code;
   const lock = a.decision !== "held_for_review";
   const blockers = [!a.payroll_id && "A payroll employee is required.", !a.date && "A resolved absence date is required.", !draft.code && "Select a payroll code.", hasOverride && !draft.note.trim() && "Explain the code override in the audit note."].filter(Boolean);
-  const disabled = busy || lock || !!error;
+  const reviewToken = a.review_token;
+  const hasVersion = typeof reviewToken === "string" && reviewToken.trim().length > 0;
+  const disabled = busy || lock || !!error || !hasVersion;
   const codes = [...new Set([...Object.keys(CODE_LABEL), ...(a.code ? [a.code] : [])])];
   useScreenScope("review_case", { ...caseSelection(a), tab: detail, status: payrollOutcome(a).label, category: caseType(a).label });
   const worker = a.employee_name ?? "Unidentified worker";
   const decide = async (action: Action) => {
-    if (sending.current || disabled || (action === "approve" && blockers.length) || confirm !== action) return;
+    if (sending.current || disabled || !hasVersion || (action === "approve" && blockers.length) || confirm !== action) return;
     sending.current = true;
     onBusy(true); setBusy(true); setError("");
     try {
-      // Snapshot rebuilds reuse numeric IDs. Verify that the ID still names the selected absence.
-      const current = (await loadJourney(a.id)).absence;
-      const sameCase = (["source", "source_ref", "employee_id", "payroll_id", "date"] as const)
-        .every(field => current[field] === a[field]);
-      if (!sameCase) throw new Error("The current snapshot assigns this case number to a different absence. Refresh to review it.");
-      const r = await api.decide(a.id, action, action === "approve" ? draft.code : null, draft.note.trim());
+      const r = await api.decide(a.id, reviewToken, action, action === "approve" ? draft.code : null, draft.note.trim());
       const status = payrollOutcome({ decision: r.result, submission_id: r.submission_id ?? null, final_status: r.final_status ?? null });
       const receipt = r.submission_id && r.submission_id !== "DRY-RUN" ? " · " + r.submission_id : "";
       onDone("Case " + a.id + " · " + worker + " · " + status.label + receipt + (r.reason ? " · " + r.reason : ""),
         r.result === "written" || r.result === "rejected");
     } catch (e) {
-      setError(e instanceof Error ? e.message : String(e));
+      setError(e instanceof ApiError && e.status === 409
+        ? e.detail || "Refresh the queue and check the current case before confirming again."
+        : e instanceof Error ? e.message : String(e));
       setConfirm(null);
     } finally {
       sending.current = false;
@@ -98,6 +97,8 @@ function CaseFile({ a, draft, onDraft, onDone, onOpen, onJourney, onReload, mode
       {detail === "Decision" && <>
         <h3>Payroll decision</h3>
         <div className="pay-rule"><Code code={a.code}/><p>{a.rule ?? "No coding rule was recorded."}</p></div>
+        {!hasVersion && <div className="pay-problem" role="alert"><b>This case is missing its review version.</b>
+          <p>Reload the queue to review the current case before confirming a decision.</p><button className="btn ghost sm" onClick={onReload}>Reload queue</button></div>}
         {lock && <p className="pay-hold" role="status">A decision is in progress for this case. Refresh the queue to check its outcome.</p>}
         <div className="pay-form"><label>Payroll code<select aria-label="Payroll code" value={draft.code} disabled={disabled || !!confirm} onChange={e => onDraft({ ...draft, code: e.target.value })}>
           <option value="">Select a payroll code</option>{codes.map(c => <option key={c} value={c}>{c} · {CODE_LABEL[c] ?? c}</option>)}

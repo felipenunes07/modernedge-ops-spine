@@ -26,6 +26,27 @@ def issues(res):
     return " | ".join(r.issue for r in res.exceptions.rows)
 
 
+@needs_sample
+def test_failed_snapshot_restores_published_files_and_notes(tmp_path):
+    from unittest.mock import Mock
+    from app.pipeline import publish_outputs
+    from app.run_operations import OUTPUTS
+
+    result = run(tmp_path, lambda data: None)
+    out = result.settings.output_dir
+    for name in OUTPUTS:
+        (out / name).write_text("previous " + name, encoding="utf-8")
+    note = out / "backup_notes" / "previous.txt"
+    note.write_text("old note", encoding="utf-8")
+    store = Mock()
+    store.save.side_effect = RuntimeError("snapshot failed")
+    with pytest.raises(RuntimeError, match="snapshot failed"):
+        publish_outputs(result, store)
+    for name in OUTPUTS:
+        assert (out / name).read_text(encoding="utf-8") == "previous " + name
+    assert note.read_text(encoding="utf-8") == "old note"
+
+
 def remove(pattern):
     return lambda d: [p.unlink() for p in d.glob(pattern)]
 
@@ -167,7 +188,9 @@ def test_a_roster_without_a_sick_balance_holds_sick_absences_instead_of_coding_t
                              lambda t: re.sub(r",sick_days_remaining_\w+", "", t.split("\n", 1)[0]) + "\n" +
                              "\n".join(",".join(l.split(",")[:14] + l.split(",")[15:]) for l in t.split("\n", 1)[1].splitlines())))
     sick = [x for x in res.submissions if x.event.kind == "SICK"]
-    assert sick and all(x.event.held for x in sick)
+    assert any(x.event.held and x.event.coded and x.event.coded.code is None for x in sick)
+    assert all(x.event.held or x.event.coded.code == "LTN" or
+               x.event.coded.rule.startswith(("14.10:", "14.3: under 90")) for x in sick)
     assert "sick_days_remaining" in issues(res)
 
 

@@ -9,12 +9,15 @@ import json
 import logging
 import shutil
 from collections import Counter
-from dataclasses import asdict, dataclass, field
+from contextlib import ExitStack
+from dataclasses import asdict, dataclass, field, replace
 from datetime import date
 from pathlib import Path
+from tempfile import TemporaryDirectory
 
 from . import callouts as co
 from . import run_events as observe
+from .run_operations import OUTPUTS
 from .absence_rules import CodedAbsence
 from .clients import ApiError, DispatchClient, FinanceClient, PayrollClient
 from .attendance import localize_punches, unrostered_punches
@@ -24,7 +27,7 @@ from .coverage import attach_punches, backup_note, build_coverage, match_invoice
 from .decisions import write_decisions_log
 from .exceptions import ExceptionLog
 from .extraction import LlmReader
-from .finance_reports import (ar_record_count, parse_ar_open, parse_gl_labor, parse_invoice_register,
+from .finance_reports import (ar_record_count, merge_invoice_registers, parse_ar_open, parse_gl_labor, parse_invoice_register,
                               register_total)
 from .kpis import BUCKETS, KPI_COLUMNS, ar_aging, compute_kpis
 from .llm import Llm, LlmUnavailable, ModelServiceUnavailable
@@ -218,7 +221,8 @@ def process(s: Settings, snap: ApiSnapshot, reader, payroll, store=None) -> RunR
     roster_issues: list[str] = []
     roster = read_roster(s.data_dir, roster_issues)
     for issue in roster_issues:
-        xlog.add("hr_roster.csv", "header", issue, "continued with those fields blank", 0.0)
+        ref = issue.split(": ", 1)[0] if issue.startswith("hr_roster.csv:") else "header"
+        xlog.add("hr_roster.csv", ref, issue, "continued with those fields blank", 0.0)
     punch_issues: list[str] = []
     punches, ta_codes = read_punches(s.data_dir, punch_issues)
     if not s.period:
@@ -241,7 +245,10 @@ def process(s: Settings, snap: ApiSnapshot, reader, payroll, store=None) -> RunR
     for line, text in chat_issues:
         xlog.add("area_manager_chat", f"line {line}", f"message header not readable: {text[:120]}",
                  "message not processed; needs manual entry", 0.0)
-    budget = read_labor_budget(s.data_dir)
+    budget_issues = []
+    budget = read_labor_budget(s.data_dir, budget_issues)
+    for ref, issue in budget_issues:
+        xlog.add("labor_budget", ref, issue, "field excluded from budget comparison; retained other source data", 0.0)
     if not budget and any((s.data_dir / "labor_budget").glob("*.xlsx")):
         xlog.add("labor_budget", "header", "labor budget has no header row starting with 'Building'",
                  "continued without the budget", 0.0)
@@ -310,8 +317,7 @@ def process(s: Settings, snap: ApiSnapshot, reader, payroll, store=None) -> RunR
                 xlog.add(f"{ent}/GL_LABOR", ent, f"parsed {sum(l.amount for l in gl.lines)} != entity total {gl.entity_total}",
                          "lines used as parsed", 0.3)
             gl_lines += gl.lines
-    seen_lines = {l.ref for l in invoice_lines}
-    later_lines = [l for l in later_lines if l.ref not in seen_lines]
+    invoice_lines = merge_invoice_registers(invoice_lines, later_lines, xlog)
 
     # ---------------------------------------------------------------- resolve
     observe.stage("Resolve employees and buildings")
@@ -324,7 +330,7 @@ def process(s: Settings, snap: ApiSnapshot, reader, payroll, store=None) -> RunR
     badges = match_badges(emps, punches, xlog)
     site_building = {sid: b.name for b in buildings.values() for sid in b.dispatch_site_ids}
     check_budget(budget, emps, buildings, wages, xlog)
-    clients = resolve_clients(buildings, snap.entities, snap.customers, invoice_lines + later_lines, xlog)
+    clients = resolve_clients(buildings, snap.entities, snap.customers, invoice_lines, xlog)
     departments = resolve_departments(buildings, gl_lines, roster)
 
     # ---------------------------------------------------------------- call-outs
@@ -354,10 +360,8 @@ def process(s: Settings, snap: ApiSnapshot, reader, payroll, store=None) -> RunR
         events += co.expand(ev)
     events = co.attach_confirmations(events, xlog)
     events = co.dedupe(events, xlog)
-    co.code_events(events, (start, end), payroll_codes, {n: b.timezone for n, b in buildings.items()})
-
-    # a person's review decision outlives the run that asked for it
     apply_reviews(events, store.review_decisions() if store else {}, payroll_codes)
+    co.code_events(events, (start, end), payroll_codes, {n: b.timezone for n, b in buildings.items()})
 
     # ---------------------------------------------------------------- payroll
     observe.stage("Reconcile payroll submissions")
@@ -365,6 +369,9 @@ def process(s: Settings, snap: ApiSnapshot, reader, payroll, store=None) -> RunR
     writer = PayrollWriter(payroll, audit, dry_run=s.payroll_mode == "dry-run")
     subs: list[Submission] = []
     for ev in sorted(events, key=lambda e: (e.date or date.max, e.message.source, e.message.ref)):
+        if ev.rejected:
+            subs.append(Submission(ev, event_key(ev) if ev.date else "", "rejected", reason="; ".join(ev.hold_reasons)))
+            continue
         if ev.held or not (ev.employee and ev.date and ev.coded and ev.coded.code):
             reason = "; ".join(ev.hold_reasons) or "incomplete event"
             subs.append(Submission(ev, event_key(ev) if ev.date else "", "held_for_review", reason=reason))
@@ -396,7 +403,7 @@ def process(s: Settings, snap: ApiSnapshot, reader, payroll, store=None) -> RunR
     observe.stage("Calculate coverage, KPIs and controls")
     cov = build_coverage(snap.postings, site_building, buildings, workers, emps, wages, (start, end), xlog)
     attach_punches(cov, punches, badges, buildings)
-    match_invoices(cov, invoice_lines + later_lines, buildings, s.period, xlog)
+    match_invoices(cov, invoice_lines, buildings, s.period, xlog)
     for c in co.unreported_callouts(cov, events):
         xlog.add("dispatch/postings", c.id,
                  f"dispatch shows a call-out for {c.absent.id} {c.absent.name} on {c.date} with no call-out in the "
@@ -415,10 +422,30 @@ def process(s: Settings, snap: ApiSnapshot, reader, payroll, store=None) -> RunR
     res.clients, res.departments, res.pafs, res.budget, res.ta_site_codes = clients, departments, pafs, budget, ta_codes
     res.ties = tie_outs(res)
     observe.stage("Publish outputs and snapshot")
-    write_outputs(res)
-    if store:
-        store.save(res)
+    publish_outputs(res, store)
     return res
+
+
+def publish_outputs(result, store):
+    """Restore the previous scored files if the file swap or database transaction fails."""
+    out = result.settings.output_dir
+    with TemporaryDirectory(prefix=".publish-", dir=out) as folder:
+        stage = Path(folder)
+        previous = stage / "previous"
+        previous.mkdir()
+        write_outputs(replace(result, settings=replace(result.settings, output_dir=stage)))
+        with ExitStack() as rollback:
+            for name in (*OUTPUTS, "backup_notes"):
+                target = out / name
+                backup = previous / name
+                if target.exists():
+                    target.replace(backup)
+                    rollback.callback(backup.replace, target)
+                (stage / name).replace(target)
+                rollback.callback(target.replace, stage / name)
+            if store:
+                store.save(result)
+            rollback.pop_all()
 
 
 def apply_reviews(events, reviews: dict, payroll_codes: set[str]) -> None:
@@ -427,15 +454,18 @@ def apply_reviews(events, reviews: dict, payroll_codes: set[str]) -> None:
         key = (ev.message.source, ev.message.ref, ev.date.isoformat() if ev.date else "",
                ev.employee.id if ev.employee else "")
         decision = reviews.get(key)
-        if not decision or not ev.held:
+        if not decision:
             continue
         if decision["action"] == "reject":
             ev.rejected = True
             ev.hold_reasons = [f"rejected in review: {decision['note'] or 'no note'}"]
         elif ev.employee and ev.employee.payroll_id and ev.date and decision["code"] in payroll_codes:
             ev.hold_reasons = []
+            ev.review_approved = True
             ev.coded = CodedAbsence(ev.coded.ref if ev.coded else "", ev.date, decision["code"],
                                     f"approved in review: {decision['note'] or 'no note'}"[:120])
+        elif decision["action"] == "approve":
+            ev.hold_reasons.append("previous approval cannot be applied with the current payroll identity or code")
 
 
 def check_budget(budget, emps, buildings, wages, xlog) -> None:
@@ -461,7 +491,7 @@ def check_budget(budget, emps, buildings, wages, xlog) -> None:
         if expected is None:
             xlog.add("hr_roster.csv", e.hr.ref, f"no wage rate for classification '{e.hr.job_class}'",
                      "costing for this employee not computed", 0.0)
-        elif row.rate != expected:
+        elif row.rate is not None and row.rate != expected:
             stale.append(row.ref.split(":")[-1])
     if stale:
         xlog.add("labor_budget", f"rows {', '.join(stale)}",
@@ -492,7 +522,7 @@ def write_outputs(r: RunResult) -> None:
                 ev.employee.payroll_id if ev.employee and ev.employee.payroll_id else "",
                 ev.date.isoformat() if ev.date else "",
                 ev.coded.code if ev.coded and ev.coded.code else "",
-                s.decision,
+                "held_for_review" if s.decision == "rejected" else s.decision,
                 s.submission_id if s.decision == "written" else "",
                 s.final_status if s.decision == "written" else "",
                 s.reason,

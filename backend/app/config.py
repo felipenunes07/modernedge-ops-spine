@@ -33,11 +33,15 @@ class Settings:
     period: str = field(default_factory=lambda: _env("PERIOD", ""))
 
     # payroll write mode: "live" writes, "dry-run" logs what it would write
-    payroll_mode: str = field(default_factory=lambda: _env("PAYROLL_MODE", "live"))
+    payroll_mode: str = field(default_factory=lambda: os.environ.get("PAYROLL_MODE", "live"))
     # events below this confidence go to the review queue instead of payroll
     review_threshold: float = field(default_factory=lambda: float(_env("REVIEW_THRESHOLD", "0.8")))
 
     def __post_init__(self):
+        mode = self.payroll_mode.strip().lower()
+        if mode not in {"dry-run", "live"}:
+            raise ValueError("PAYROLL_MODE must be dry-run or live")
+        object.__setattr__(self, "payroll_mode", mode)
         if self.period:  # 'Oct 2026', '10/2026', '202610' -> '2026-10'
             from .finance_reports import norm_period
             object.__setattr__(self, "period", norm_period(self.period))

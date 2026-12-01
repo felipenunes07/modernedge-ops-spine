@@ -78,12 +78,23 @@ class InvoiceLine:
 
     @property
     def ref(self) -> str:
-        return f"{self.invoice}#{self.line}"
+        return f"{self.entity}/{self.invoice}#{self.line}"
 
     @property
     def posting_ref(self) -> str | None:
-        m = re.search(r"\bref\s+(P-[\w-]+)", self.description)
-        return m.group(1) if m else None
+        m = re.search(r"\bref(?:erence)?\s*(?:[:=#]\s*|\s+)([\w][\w./:-]*)", self.description, re.I)
+        return m.group(1).rstrip(".:") if m else None
+
+
+def merge_invoice_registers(current: list[InvoiceLine], following: list[InvoiceLine], log) -> list[InvoiceLine]:
+    """One line per issuer, invoice and position across overlapping register extracts."""
+    distinct = {}
+    for line in current + following:
+        original = distinct.setdefault(line.ref, line)
+        if original != line:
+            log.add(f"{line.entity}/INV_REG", line.ref, "inconsistent copies of one invoice line",
+                    "first register occurrence retained for reconciliation", 0.4)
+    return list(distinct.values())
 
 
 def _key(h: str) -> str:

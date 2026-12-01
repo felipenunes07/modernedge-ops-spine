@@ -40,6 +40,7 @@ class BuildingKpi:
     labor_cost: Decimal = ZERO
     unbilled_coverage_count: int = 0
     unbilled_coverage_dollars: Decimal = ZERO
+    unbilled_fully_priced: bool = True
     # source refs per figure, for the UI and the chatbot
     refs: dict[str, list[str]] = field(default_factory=lambda: defaultdict(list))
 
@@ -82,7 +83,7 @@ class BuildingKpi:
             "gross_margin": r2(self.gross_margin) if self.labor_allocated else "",
             "gross_margin_pct": r4(self.gross_margin_pct) if self.labor_allocated else "",
             "unbilled_coverage_count": self.unbilled_coverage_count,
-            "unbilled_coverage_dollars": r2(self.unbilled_coverage_dollars),
+            "unbilled_coverage_dollars": r2(self.unbilled_coverage_dollars) if self.unbilled_fully_priced else "",
         }
 
 
@@ -149,11 +150,13 @@ def compute_kpis(buildings: dict[str, Building], emps: dict[str, Employee], even
                 kb.refs["overtime_hours"].append(c.id)
             if buildings[c.building].terms.coverage_billable and c.invoice_line is None:
                 kb.unbilled_coverage_count += 1
-                kb.unbilled_coverage_dollars += c.billable or ZERO
                 kb.refs["unbilled_coverage"].append(c.id)
                 if c.billable is None:
-                    log.add("dispatch/postings", c.id, "unbilled coverage with no identifiable covering employee",
-                            "counted as unbilled with amount 0; amount unknown", 0.3)
+                    kb.unbilled_fully_priced = False
+                    log.add("dispatch/postings", c.id, "unbilled coverage with incomplete pricing inputs",
+                            "shift counted; unbilled value withheld", 0.3)
+                else:
+                    kb.unbilled_coverage_dollars += c.billable
 
     names = list(buildings)
     for l in invoice_lines:

@@ -88,7 +88,8 @@ function AnswerText({ text, citations, values, onOpen }: { text: string; citatio
     } else {
       const paragraph = [line]; i++;
       while (i < lines.length && lines[i].trim() && !bullet.test(lines[i]) && !heading.test(lines[i].trim()) && !tableStart(lines, i)) paragraph.push(lines[i++].trim());
-      blocks.push(<p key={start}>{inline(paragraph.join("\n"))}</p>);
+      blocks.push(<p key={start}>{paragraph.map((text, index) =>
+        <span key={index}>{index > 0 && "\n"}{inline(text)}</span>)}</p>);
     }
   }
   return <div className="answer-prose">{blocks}</div>;
@@ -193,7 +194,7 @@ export function Chat({ onOpen, run, initialQuestion = "", screen, suggested, loo
             {answer && <>
               {answer.answerable ? <div className="answer-label"><Icon name={answer.method==="record_lookup"?"doc":"chat"} size={15} />{answer.method==="record_lookup"?"From the records":"Answer"}</div>
               : <Badge tone="warn" icon="info">{serviceUnavailable ? "Answer service unavailable" : "The data cannot answer this"}</Badge>}
-              <AnswerText text={answer.answer} citations={answer.citations} values={answer.method==="record_lookup"?answer.verified_values:undefined} onOpen={onOpen} />
+              <AnswerText text={answer.answer} citations={answer.citations} values={answer.verified_values} onOpen={onOpen} />
               {sources.length > 0 && <section className="answer-evidence">
                 <div className="answer-evidence-heading"><h3>Cited records</h3><button className="link small" onClick={() => onOpen(turn.question, sources)}><Icon name="link" size={12} />View all {sources.length}</button></div>
                 <div className="citation-list">{sources.map(ref => <button key={JSON.stringify([ref.source, ref.ref])} className="citation"

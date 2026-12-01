@@ -85,11 +85,19 @@ These hold for any dataset with this structure. Each names the conflict or ambig
 - **Assignment.** The covering worker is the last `ASSIGNED` not followed by `UNASSIGNED`. A `FILLED` posting with nobody assigned is flagged.
 - **Base rate of the covering employee** is their own classification's rate: CBA 2026 for bargaining unit, the rate card for non-union and temps. Why: the KPI definitions say base rate and burden belong to the covering employee, and the client's own coverage invoices reproduce to the cent with that rule. The CBA says floaters are paid at the covered post's class with a Cleaner floor; that conflicts with the KPI definition, which governs these figures.
 - **Billable amount** is 8 h x base x 1.5 if overtime x (1 + burden) x (1 + markup), rounded to the cent per shift. The markup in force on the shift date applies.
-- **Already invoiced.** A coverage invoice line is matched to its posting by the `ref P-...` it cites; without one, by building, date, shift, the replacement's name when present, and finally the amount. Next period's invoice register is also checked, so coverage invoiced late is not counted as unbilled.
+- **Already invoiced.** Match the dispatch ID printed on the invoice, including IDs with a different prefix. If a line omits the ID, compare the building, date, shift, replacement name and amount. The invoice key is the combination of issuing entity, invoice number and line. Merge the two register extracts on this key, then use service period for revenue. A late invoice can both explain a covered shift and contribute to the original month's revenue.
+- **Unpriced coverage.** A filled shift with a missing contractual markup or unknown fill type still counts toward coverage. Its charge stays pending. The building and portfolio totals stay pending wherever they would include that unknown charge. An explicit contractual markup of zero is a valid input.
 - **Backup notes** are written for every filled coverage shift at a building whose agreement makes coverage billable, billed or not, in the template its Exhibit C requires: full names and time on site, or no names. The absent employee's name and the reason are never written.
 - **Revenue** is every invoice line with service period in the month, both legal entities, any invoice date, credits included. **Labor cost** is every GL labor line of the building's department, both entities.
 - **AR aging** is as of the last day of the period across both entities. An invoice is open at its amount less the payments applied to it. A credit memo is open at its own amount, aged from its document date. Documents dated after the as-of date are excluded.
 - **The labor budget** is not a source of truth (prior-year rates, a temp listed as permanent). It is used only as weak evidence for location codes, and its disagreements are listed.
+- **Excel formula cells.** Use the numeric result saved in the workbook. Record the cell address if the result is unavailable and retain the remaining fields and rows for reconciliation.
+
+## Review and answer verification
+
+- A review applies to the version displayed when the queue was opened. Publishing another run invalidates an open form. Decisions on the same employee's paid leave are serialized. Written commitments reserve the balance before additional absences are coded. An unknown opening entitlement holds a decision that depends on it.
+- A human rejection persists across reruns for the same source, date and employee. The scored payroll CSV uses `held_for_review` with the rejection reason. The application records the rejection separately from cases awaiting a decision.
+- In open-ended chat, financial figures must match a retrieved result and the underlying stored monetary field, sum of contributing records, or official building KPI. When the amount or attribution cannot be established, the assistant withholds the answer.
 
 ## Model reading
 

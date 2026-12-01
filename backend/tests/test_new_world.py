@@ -39,3 +39,4 @@ def test_a_renamed_world_gives_the_golden_answer_renamed(tmp_path, flags):
     report = build_and_compare(tmp_path / "world", *flags)
     assert "RESULT: IDENTICAL" in report, report
     assert "decisions   golden  52  new  52" in report
+    assert "AR aging" in report and "backup notes" in report

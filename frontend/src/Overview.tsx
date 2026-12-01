@@ -22,7 +22,7 @@ function buildAlerts(rows: KpiRow[], ar: ArBucket[], run: RunInfo | null, record
   const out: Alert[] = [];
   for (const r of rows) {
     const f = r.figures;
-    if (f.unbilled_coverage_count > 0) out.push({ tone: "crit", title: `${money(f.unbilled_coverage_dollars)} in unbilled coverage`, sub: `${r.building}: ${f.unbilled_coverage_count} covered shift${f.unbilled_coverage_count > 1 ? "s" : ""} without a matched invoice`, destination: { page: "billing", building: r.building }, refs: r.refs.unbilled_coverage_count ?? [], proof: kpiProof(r, "unbilled_coverage_dollars") });
+    if (f.unbilled_coverage_count > 0) out.push({ tone: "crit", title: f.unbilled_coverage_dollars === "" ? "Unbilled coverage awaiting pricing" : `${money(f.unbilled_coverage_dollars)} in unbilled coverage`, sub: `${r.building}: ${f.unbilled_coverage_count} covered shift${f.unbilled_coverage_count > 1 ? "s" : ""} without a matched invoice`, destination: { page: "billing", building: r.building }, refs: r.refs.unbilled_coverage_count ?? [], proof: kpiProof(r, "unbilled_coverage_dollars") });
     if (f.headcount_variance < 0) out.push({ tone: "crit", title: `${r.building} is short ${-f.headcount_variance} post${f.headcount_variance < -1 ? "s" : ""}`, sub: `${f.active_headcount} permanent staff against ${f.contracted_headcount} contracted posts`, destination: { page: "buildings", building: r.building }, refs: r.refs.headcount_variance ?? [] });
     if (r.refs.fill_rate?.length && n(f.fill_rate) < 0.8) out.push({ tone: "warn", title: `${r.building} left ${pct(1 - n(f.fill_rate), 0)} of open shifts unfilled`, sub: `Fill rate ${pct(f.fill_rate)} on dispatch postings`, destination: { page: "buildings", building: r.building }, refs: r.refs.fill_rate ?? [], proof: { kind: "operations", metric: "fill_rate", building: r.building, initial: "unfilled" } });
     if (f.gross_margin_pct !== "" && n(f.revenue) !== 0 && n(f.gross_margin_pct) < 0.05) out.push({ tone: "warn", title: `${r.building} earns a ${pct(f.gross_margin_pct)} gross margin`, sub: `${money0(f.revenue)} revenue against ${money0(f.labor_cost)} labor`, destination: { page: "buildings", building: r.building }, refs: r.refs.gross_margin ?? [], proof: kpiProof(r, "gross_margin_pct") });
@@ -211,6 +211,13 @@ export function Overview({ run, onOpen, go, slug }: { run: RunInfo | null; onOpe
       onClick={() => { location.hash = item.slug ? "/overview/" + item.slug : "/overview"; }}>{item.label}</button>)}
   </nav>;
   const investigating = section === "Call-out journey";
+  const snapshot = !kpis.loading && !kpis.error ? kpis.data?.buildings : undefined;
+  const dispatch = snapshot?.every(r => Number.isInteger(r.figures.postings) && Number.isInteger(r.figures.filled_postings))
+    ? {
+      eligible:snapshot.reduce((n,r) => n + r.figures.postings,0),
+      filled:snapshot.reduce((n,r) => n + r.figures.filled_postings,0),
+      refs:snapshot.flatMap(r => r.refs.fill_rate ?? []),
+    } : null;
   return <div className="stack portfolio exec-report">
     <Loadable state={kpis} what="the portfolio">
       {(d) => {
@@ -224,10 +231,7 @@ export function Overview({ run, onOpen, go, slug }: { run: RunInfo | null; onOpe
         const margin = revenue - labor;
         const marginText = sharedLabor && !laborTie ? "Pending allocation" : revenue ? pct(margin / revenue) : "No revenue";
         const callouts = sum("callout_shifts"), scheduled = sum("scheduled_shifts");
-        const unbilled = sum("unbilled_coverage_dollars"), unbilledN = sum("unbilled_coverage_count");
-        const dispatchCountsKnown = rows.every(row => Number.isInteger(row.figures.postings) && Number.isInteger(row.figures.filled_postings));
-        const eligiblePostings = rows.reduce((total,row) => total + row.figures.postings,0);
-        const filledPostings = rows.reduce((total,row) => total + row.figures.filled_postings,0);
+        const unbilled = rows.some(r => r.figures.unbilled_coverage_dollars === "") ? "" : sum("unbilled_coverage_dollars"), unbilledN = sum("unbilled_coverage_count");
         const alerts = buildAlerts(rows, d.ar_aging, run, absences.data);
         const understaffed = rows.filter(row => row.figures.headcount_variance < 0);
         const shortages = understaffed.reduce((total, row) => total - row.figures.headcount_variance, 0);
@@ -237,7 +241,7 @@ export function Overview({ run, onOpen, go, slug }: { run: RunInfo | null; onOpe
           { label: "Revenue", value: money0(revenue), sub: "Invoiced for the service month", title: `Revenue ${money(revenue)}`, proof: {kind: "figure", metric: "revenue", value: revenue, tie: run?.ties.find(t => t.check === "revenue" && t.scope === "all buildings")}, refs: refs("revenue") },
           { label: "Gross margin", value: marginText, sub: sharedLabor && !laborTie ? "Shared ledger department" : `${money0(margin)} after ${money0(labor)} labor`, title: "Portfolio gross margin", proof: { kind: "margin", metric: "gross_margin_pct", revenue, labor: sharedLabor && !laborTie ? "" : labor, pooled: sharedLabor }, refs: sharedLabor && laborTie ? [...refs("revenue"), ...laborTie.refs] : refs("gross_margin") },
           { label: "Call-out rate", value: scheduled ? pct(callouts / scheduled) : "No shifts", sub: `${callouts} of ${scheduled} scheduled shifts`, title: "Call-outs / scheduled shifts", proof: {kind:"operations",metric:"callout_rate"}, refs: [...refs("callout_shifts"), ...refs("scheduled_shifts")] },
-          { label: "Unbilled coverage", value: money0(unbilled), sub: `${unbilledN} covered shift${unbilledN === 1 ? "" : "s"} awaiting billing`, tone: unbilledN ? "warn" : undefined, title: `Unbilled coverage · ${money(unbilled)}`, refs: refs("unbilled_coverage_count"), proof: { kind: "coverage", amount: unbilled } },
+          { label: "Unbilled coverage", value: unbilled === "" ? "Pending pricing" : money0(unbilled), sub: `${unbilledN} covered shift${unbilledN === 1 ? "" : "s"} awaiting billing`, tone: unbilledN ? "warn" : undefined, title: unbilled === "" ? "Unbilled coverage awaiting pricing" : `Unbilled coverage · ${money(unbilled)}`, refs: refs("unbilled_coverage_count"), proof: { kind: "coverage", amount: unbilled } },
         ];
         return (
           <>
@@ -250,8 +254,8 @@ export function Overview({ run, onOpen, go, slug }: { run: RunInfo | null; onOpe
               </div>
               <section className="exec-position exec-four-measures" aria-label="Portfolio operating position">
                 <button aria-haspopup="dialog" aria-label="Dispatch fill rate. View calculation and sources" onClick={() => onOpen("Portfolio dispatch fill rate", refs("fill_rate"), {kind:"operations",metric:"fill_rate"})}>
-                  <span className="metric-inline-label">Dispatch fill rate <InfoMark/></span><strong>{!dispatchCountsKnown ? "View rate" : eligiblePostings ? pct(filledPostings / eligiblePostings) : "No postings"}</strong>
-                  <small>{dispatchCountsKnown ? filledPostings + " of " + eligiblePostings + " eligible postings" : "Inspect dispatch postings"}</small>
+                  <span className="metric-inline-label">Dispatch fill rate <InfoMark/></span><strong>{!dispatch ? "View rate" : dispatch.eligible ? pct(dispatch.filled / dispatch.eligible) : "No postings"}</strong>
+                  <small>{dispatch ? dispatch.filled + " of " + dispatch.eligible + " eligible postings" : "Inspect dispatch postings"}</small>
                 </button>
                 <div className="metric-with-help"><button onClick={() => { location.hash = "/overview/workforce"; }}>
                   <span>Staffing shortfall</span><strong>{shortages} {shortages === 1 ? "post" : "posts"}</strong>
@@ -314,7 +318,7 @@ export function Overview({ run, onOpen, go, slug }: { run: RunInfo | null; onOpe
     </Loadable>
     {investigating && <>
       {portfolioNav}
-      <Loadable state={absences} what="call-outs">{records => <Casebook absences={records} month={monthName}
+      <Loadable state={absences} what="call-outs">{records => <Casebook absences={records} month={monthName} dispatch={dispatch}
         exceptions={run?.summary.exceptions} onJourney={go.journey} onOpen={onOpen}/>}</Loadable>
     </>}
   </div>;

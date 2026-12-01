@@ -16,7 +16,9 @@ import psycopg
 from pydantic import BaseModel, Field, StringConstraints, ValidationError, model_validator
 
 from .config import Settings
+from .chat_values import verified_money
 from .screen_lookup import run_record
+from .source_keys import RESOLVED_SOURCES
 
 log = logging.getLogger(__name__)
 MAX_ROWS = 200
@@ -83,6 +85,11 @@ Tables (Postgres):
 - exception(source, record_ref, issue, action_taken, confidence)
 - source_record(source, ref, data jsonb): every input record as read.
 
+For monetary answers select the amount and its record identity in the SAME SQL row, e.g.
+SELECT 'invoice_line' AS source, ref, amount FROM invoice_line. For sums select the contributing
+{source, ref} objects as a JSON array named refs and the sum AS total_amount. For a building KPI
+select building, the monetary figure under its original field name, and its refs AS refs.
+Display USD amounts with a $ sign, in digits with cents, one item per line or table row.
 Use KPI figures from the kpi table rather than recomputing them. Keep answers short. Cite the specific
 records behind each figure (at most 15; for an aggregate, cite the kpi row's refs or the records summed)."""
 
@@ -139,7 +146,7 @@ def verify_citations(url: str, cites: list[Citation], run_ref: str | None = None
         return [], []
     with psycopg.connect(url) as c:
         found = set(c.execute(
-            "SELECT source, ref FROM source_record WHERE (source, ref) IN (SELECT * FROM unnest(%s::text[], %s::text[]))",
+            RESOLVED_SOURCES + "SELECT source, ref FROM resolved",
             [[x.source for x in cites], [x.ref for x in cites]]).fetchall())
     if run_ref:
         found.add(("pipeline_run", run_ref))
@@ -175,7 +182,7 @@ def ask(s: Settings, question: str, screen: ScreenContext | None = None) -> dict
         instructions += (" verified_execution is a server-retrieved audit record. You may use its measured facts "
                          "and cite its pipeline_run source and ref. Use run_sql for other facts.")
     queries = []
-    retrieved_rows = False
+    retrieved_rows = []
     for _ in range(MAX_TURNS):
         try:
             resp = client.beta.messages.create(
@@ -197,7 +204,7 @@ def ask(s: Settings, question: str, screen: ScreenContext | None = None) -> dict
                     query = (block.input or {}).get("query", "")
                     queries.append(query)
                     result = run_sql(s.database_url, query)
-                    retrieved_rows = retrieved_rows or bool(json.loads(result).get("rows"))
+                    retrieved_rows.extend(json.loads(result).get("rows", []))
                     results.append({"type": "tool_result", "tool_use_id": block.id, "content": result})
             messages.append({"role": "user", "content": results})
             continue
@@ -213,7 +220,11 @@ def ask(s: Settings, question: str, screen: ScreenContext | None = None) -> dict
         if not ans.answerable or not ok or bad or not (retrieved_rows or cited_run):
             return {"answerable": False, "answer": "The available records do not support a verified answer.",
                     "citations": [], "rejected_citations": bad, "queries": queries}
-        return {"answerable": True, "answer": ans.answer, "citations": ok, "rejected_citations": [],
+        values = verified_money(s.database_url, ans.answer, retrieved_rows, ok, question)
+        if values is None:
+            return {"answerable": False, "answer": "A reported amount could not be verified against its source records.",
+                    "citations": [], "rejected_citations": [], "queries": queries}
+        return {"answerable": True, "answer": ans.answer, "citations": ok, "verified_values": values, "rejected_citations": [],
                 "queries": queries}
     return {"answerable": False, "answer": "The question needed too many steps; try a narrower question.",
             "citations": [], "rejected_citations": [], "queries": queries}

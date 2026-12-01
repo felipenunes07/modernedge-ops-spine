@@ -44,12 +44,15 @@ def close_items(db):
         add("Payroll review", f"{row['source']}|{row['source_ref']}|{row['employee_id']}|{row['date']}",
             row["employee_name"] or "Unidentified employee", row["reason"], "#/review/" + str(row["id"]),
             [{"source": row["source"], "ref": row["source_ref"]}])
-    for row in db.execute("SELECT posting_id, building, date, billable FROM coverage WHERE status='FILLED' "
-                          "AND invoice_ref IS NULL AND backup_note IS NOT NULL ORDER BY billable DESC NULLS LAST, posting_id"):
+    for row in db.execute("SELECT c.posting_id,c.building,c.date,c.billable,c.backup_note IS NOT NULL AS has_note "
+                          "FROM coverage c LEFT JOIN building b ON b.name=c.building "
+                          "WHERE c.status='FILLED' AND c.invoice_ref IS NULL "
+                          "AND (b.coverage_billable OR c.billable IS NOT NULL OR c.backup_note IS NOT NULL) "
+                          "ORDER BY c.billable DESC NULLS LAST,c.posting_id"):
         posting = row["posting_id"]
         add("Coverage billing", posting, row["building"], f"{posting} · {row['date']}", "#/billing/" + quote(row["building"], safe=""),
             [{"source": "dispatch_posting", "ref": posting}], amount=row["billable"],
-            document="/api/coverage/" + quote(posting, safe="") + "/note")
+            document="/api/coverage/" + quote(posting, safe="") + "/note" if row["has_note"] else None)
     for row in db.execute("SELECT source, record_ref, issue, action_taken FROM exception "
                           "WHERE source='payroll/employees' OR (lower(issue) LIKE '%approved transfer%' "
                           "AND lower(issue) LIKE '%roster%') ORDER BY source, record_ref"):

@@ -30,9 +30,9 @@ def test_roster_flag_and_type_spellings(tmp_path):
             r.clinic_day_used) for r in rows]
     assert got == [
         ("Cleaner", True, "DAY", "PERMANENT", date(2020, 1, 1), "ACTIVE", 4, True),
-        ("Porter", True, "NIGHT", "PERMANENT", date(2021, 1, 15), "ACTIVE", 0, False),
+        ("Porter", True, "NIGHT", "PERMANENT", date(2021, 1, 15), "ACTIVE", None, False),
         ("Cleaner", False, "FLEX", "FLOATER", date(2026, 5, 11), "ACTIVE", 0, False),
-        ("Cleaner", False, "FLEX", "TEMP", date(2026, 5, 11), "ACTIVE", 0, False),
+        ("Cleaner", False, "FLEX", "TEMP", date(2026, 5, 11), "ACTIVE", 0, None),
     ]
 
 
@@ -61,7 +61,7 @@ def test_invoice_line_without_a_service_period_is_flagged_not_dropped_silently()
                        Decimal("10.00"))
     log = ExceptionLog()
     compute_kpis({"Halcyon Tower": b}, {}, [], [], [line], [], "2026-10", date(2026, 10, 1), date(2026, 10, 31), log)
-    assert [r.record_ref for r in log.rows if "service period" in r.issue] == ["I-1#1"]
+    assert [r.record_ref for r in log.rows if "service period" in r.issue] == [line.ref]
 
 
 @pytest.mark.parametrize("names", [("East", "West"), ("West", "East")])
@@ -100,3 +100,46 @@ def test_two_reports_of_one_absence_with_different_reasons_are_held():
     out = dedupe([ev("2", "SICK", datetime(2026, 10, 14, 9)), ev("3", "FAMILY_EMERGENCY", datetime(2026, 10, 14, 10))], log)
     assert len(out) == 1 and out[0].message.ref == "2"
     assert any("disagree" in h for h in out[0].hold_reasons)
+
+
+def test_labor_budget_uses_cached_excel_results_and_keeps_rows_when_cache_is_missing(tmp_path):
+    from io import BytesIO
+    from xml.etree import ElementTree
+    from zipfile import ZipFile
+
+    from openpyxl import Workbook
+
+    from app.sources import read_labor_budget
+
+    workbook = Workbook()
+    sheet = workbook.active
+    sheet.append(["Building", "Position", "Employee", "Shift", "Status", "Weekly hours", "Rate"])
+    sheet.append(["North", "Cleaner", "First", "DAY", "Active", "=4*8", "=20+1.5"])
+    sheet.append(["North", "Cleaner", "Second", "NIGHT", "Active", "=5*8", 17.50])
+    sheet.append(["South", "Porter", "Third", "DAY", "Active", 35, 22])
+    template = BytesIO()
+    workbook.save(template)
+    workbook.close()
+    directory = tmp_path / "labor_budget"
+    directory.mkdir()
+    # Excel writes the last calculated value in <v>; openpyxl creates the formulas with empty caches.
+    ns = {"s": "http://schemas.openxmlformats.org/spreadsheetml/2006/main"}
+    with ZipFile(template) as original, ZipFile(directory / "budget.xlsx", "w") as saved:
+        for member in original.infolist():
+            data = original.read(member)
+            if member.filename == "xl/worksheets/sheet1.xml":
+                xml = ElementTree.fromstring(data)
+                for cell, value in [("F2", "32"), ("G2", "21.5")]:
+                    xml.find(f".//s:c[@r='{cell}']/s:v", ns).text = value
+                data = ElementTree.tostring(xml)
+            saved.writestr(member, data)
+
+    issues = []
+    rows = read_labor_budget(tmp_path, issues)
+    assert [(row.employee, row.weekly_hours, row.rate) for row in rows] == [
+        ("First", Decimal("32"), Decimal("21.5")),
+        ("Second", None, Decimal("17.5")),
+        ("Third", Decimal("35"), Decimal("22")),
+    ]
+    assert [ref for ref, _ in issues] == ["budget.xlsx:F3"]
+    assert "saved result" in issues[0][1]

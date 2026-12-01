@@ -52,6 +52,7 @@ class AbsenceEvent:
     coded: CodedAbsence | None = None
     rejected: bool = False  # a reviewer said this is not an absence to record
     notice_scenarios: dict | None = None
+    review_approved: bool = False
 
     @property
     def held(self) -> bool:
@@ -381,7 +382,7 @@ def code_events(events: list[AbsenceEvent], period: tuple[date, date], accepted_
     """Apply Article 14 per employee in date order. Held events do not consume balances."""
     by_emp: dict[str, list[AbsenceEvent]] = defaultdict(list)
     for ev in events:
-        if not ev.employee or not ev.date or not ev.shift or not ev.kind:
+        if ev.rejected or not ev.employee or not ev.date:
             continue
         if not (period[0] <= ev.date <= period[1]):
             ev.hold_reasons.append(f"date {ev.date} outside the open pay period")
@@ -392,9 +393,9 @@ def code_events(events: list[AbsenceEvent], period: tuple[date, date], accepted_
         if not ev.employee.employed_on(ev.date):
             ev.hold_reasons.append(f"{ev.employee.id} not employed on {ev.date}")
             continue
-        if ev.kind == "SICK" and ev.employee.hr.sick_days_remaining is None:
-            ev.hold_reasons.append(f"{ev.employee.id} has no sick balance in the roster; paid sick cannot be checked")
-        if ev.employee.hr.hire_date is None:
+        if not ev.review_approved and (not ev.shift or not ev.kind):
+            continue
+        if not ev.review_approved and ev.employee.hr.hire_date is None:
             ev.hold_reasons.append(f"{ev.employee.id} has no hire date; paid-leave eligibility cannot be checked")
         if ev.employee.payroll_id is None:
             ev.hold_reasons.append(f"{ev.employee.id} has no payroll record")
@@ -404,8 +405,13 @@ def code_events(events: list[AbsenceEvent], period: tuple[date, date], accepted_
 
     for emp_events in by_emp.values():
         e = emp_events[0].employee
-        ent = Entitlement(e.hr.union_member, e.hr.employment_type, e.hire_date, e.hr.sick_days_remaining or 0,
-                          e.hr.clinic_day_used)
+        # An approved entry is already committed, even if a new earlier report appears on a later run.
+        approved = [ev.coded.code for ev in emp_events if ev.review_approved and not ev.held]
+        sick = e.hr.sick_days_remaining
+        ent = Entitlement(e.hr.union_member, e.hr.employment_type, e.hire_date,
+                          None if sick is None else max(0, sick - approved.count("SKP")),
+                          True if "CLN" in approved else e.hr.clinic_day_used, approved.count("BRV"))
+        automatic = [ev for ev in emp_events if not ev.review_approved]
 
         def req(ev, when):
             start = datetime.combine(ev.date, SHIFT_START[ev.shift])
@@ -414,8 +420,8 @@ def code_events(events: list[AbsenceEvent], period: tuple[date, date], accepted_
 
         # re-run until no new hold appears, so a held absence never consumes a balance
         for _ in range(len(emp_events) + 1):
-            live = [ev for ev in emp_events if not ev.held]
-            pending = [p for p in emp_events if p.held and p.kind in ("SICK", "CLINIC")]
+            live = [ev for ev in automatic if not ev.held]
+            pending = [p for p in automatic if p.held and p.kind in ("SICK", "CLINIC")]
             coded = {c.ref: c for c in code_absences(ent, [req(ev, ev.received_at) for ev in live])}
             new_hold = False
             for ev in live:
@@ -443,7 +449,7 @@ def code_events(events: list[AbsenceEvent], period: tuple[date, date], accepted_
                         new_hold = True
             if not new_hold:
                 break
-        for ev in emp_events:
+        for ev in automatic:
             if ev.held and ev.coded is None:
                 # code it anyway so the reviewer sees the proposed code, without consuming balance
                 ev.coded = code_absences(ent, [req(ev, ev.received_at or ev.message.posted_at)])[0]
@@ -451,7 +457,7 @@ def code_events(events: list[AbsenceEvent], period: tuple[date, date], accepted_
                 continue
             if ev.kind == "SICK" and e.hr.sick_days_remaining is None:
                 continue
-            earlier = [p for p in emp_events if p.date < ev.date and not p.held and not p.rejected and p.received_at]
+            earlier = [p for p in automatic if p.date < ev.date and not p.held and p.received_at]
             previous = [req(p, p.received_at) for p in earlier]
             zone = ZoneInfo((zones or {}).get(ev.building) or "America/New_York")
             start = datetime.combine(ev.date, SHIFT_START[ev.shift], zone).astimezone(timezone.utc)

@@ -25,7 +25,7 @@ function BuildingLedger({ k, onOpen }: { k: KpiRow; onOpen: OpenRefs }) {
     ["Revenue", money(f.revenue), "revenue"],
     ["Labor cost", money(f.labor_cost), "labor_cost"],
     ["Gross margin", f.gross_margin_pct === "" || Number(f.revenue) !== 0 ? pct(f.gross_margin_pct) : "No revenue", "gross_margin_pct"],
-    ["Unbilled coverage", money(f.unbilled_coverage_dollars), "unbilled_coverage_dollars"],
+    ["Unbilled coverage", f.unbilled_coverage_dollars === "" ? "Pending pricing" : money(f.unbilled_coverage_dollars), "unbilled_coverage_dollars"],
     ["Call-out rate", f.scheduled_shifts ? pct(f.callout_rate) : "No shifts", "callout_rate"],
     ["Dispatch fill rate", k.refs.fill_rate?.length ? pct(f.fill_rate) : "No postings", "fill_rate"],
     ["Overtime hours", `${Number(f.overtime_hours)} h`, "overtime_hours"],
@@ -44,7 +44,7 @@ function BuildingDirectory({ rows, current, select, onOpen }: { rows: KpiRow[]; 
       <tbody>{rows.map(r => <tr key={r.building} className={r.building === current ? "selected" : ""}>
         <td><button translate="no" aria-pressed={r.building === current} onClick={() => select(r.building)}>{r.building}</button></td>
         <td><button aria-haspopup="dialog" className={r.figures.headcount_variance < 0 ? "metric-figure deficit" : "metric-figure"} aria-label={`${r.building} staffing records`} onClick={() => onOpen(`${r.building} · staffing`, r.refs.headcount_variance ?? [], kpiProof(r, "headcount_variance"))}>{r.figures.active_headcount} / {r.figures.contracted_headcount}<InfoMark/></button></td>
-        <td><button className="metric-figure" aria-haspopup="dialog" aria-label={`${r.building} unbilled coverage records`} onClick={() => onOpen(`${r.building} · unbilled coverage`, r.refs.unbilled_coverage_dollars ?? [], kpiProof(r, "unbilled_coverage_dollars"))}>{money(r.figures.unbilled_coverage_dollars)}<InfoMark/></button></td>
+        <td><button className="metric-figure" aria-haspopup="dialog" aria-label={`${r.building} unbilled coverage records`} onClick={() => onOpen(`${r.building} · unbilled coverage`, r.refs.unbilled_coverage_dollars ?? [], kpiProof(r, "unbilled_coverage_dollars"))}>{r.figures.unbilled_coverage_dollars === "" ? "Pending pricing" : money(r.figures.unbilled_coverage_dollars)}<InfoMark/></button></td>
       </tr>)}</tbody>
     </table>
     <p className="table-note">Roster shows active employees / contracted posts.</p>
@@ -158,10 +158,14 @@ export function Buildings({ selected, select, onOpen, onJourney }: { selected: s
     }
   }, [view, building, day, shift]);
 
-  const absencesBySource = useMemo(() => new Map((absences.data ?? []).map(a => [JSON.stringify([a.source, a.source_ref]), a.id])), [absences.data]);
+  const shiftAbsences = useMemo(() => (absences.data ?? []).filter(a =>
+    view && a.building === view.building && a.date === view.date && a.shift === view.shift
+  ), [absences.data, view]);
   const journeyFor = (row: RosterRow) => {
-    const id = row.refs.map(ref => absencesBySource.get(JSON.stringify([ref.source, ref.ref]))).find(absenceId => absenceId !== undefined);
-    return id === undefined ? null : () => onJourney(id);
+    if (!row.employee_id) return null;
+    const matches = shiftAbsences.filter(a => a.employee_id === row.employee_id &&
+      row.refs.some(ref => ref.source === a.source && ref.ref === a.source_ref));
+    return matches.length === 1 ? () => onJourney(matches[0].id) : null;
   };
 
   const pickShift = (date: string, next: Shift, inspect?: boolean) => {

@@ -74,6 +74,7 @@ export type ArBucket = { bucket: string; open_amount: number; refs: Ref[] };
 export type Client = { name: string; contractor: string; entity_code: string | null; buildings: string[]; erp_customers: string[] };
 
 export type Coverage = {
+  coverage_billable?: boolean | null;
   posting_id: string;
   absent_employee_id: string | null;
   building: string;
@@ -123,6 +124,7 @@ export type DaySummary = { date: string; shift: string; contracted: number; on_p
 
 export type Absence = {
   id: number;
+  review_token?: string | null;
   posting_id: string | null;
   source: string;
   source_ref: string;
@@ -159,9 +161,23 @@ export type ChatAnswer = { answerable: boolean; answer: string; citations: Ref[]
 export type ScreenLookup = "unbilled_postings" | "payroll_receipts";
 export type ChatScreen = {page:string; period:string|null; scope:Record<string,Record<string,string|number|boolean|string[]>>};
 
+export class ApiError extends Error {
+  readonly detail?: string;
+
+  constructor(public status: number, body: string) {
+    super(status + " " + body);
+    try {
+      const detail = JSON.parse(body)?.detail;
+      if (typeof detail === "string") this.detail = detail;
+    } catch {
+      // Proxies may return plain text instead of an API error object.
+    }
+  }
+}
+
 async function req<T>(path: string, init?: RequestInit): Promise<T> {
   const res = await fetch(path, { headers: { "content-type": "application/json" }, ...init });
-  if (!res.ok) throw new Error(`${res.status} ${await res.text()}`);
+  if (!res.ok) throw new ApiError(res.status, await res.text());
   return res.json() as Promise<T>;
 }
 
@@ -179,16 +195,18 @@ export const api = {
     req<ShiftView>(`/api/buildings/${encodeURIComponent(b)}/shift?day=${day}&shift=${shift}`),
   sources: (refs: Ref[]) => req<SourceRecord[]>("/api/sources/batch", { method: "POST", body: JSON.stringify({ refs }) }),
   review: () => req<{ absences: Absence[]; low_confidence_exceptions: ExceptionRow[] }>("/api/review"),
-  decide: (id: number, action: "approve" | "reject", code: string | null, note: string) =>
+  decide: (id: number, reviewToken: string, action: "approve" | "reject", code: string | null, note: string) =>
     req<{ result: string; submission_id?: string; final_status?: string; reason?: string }>(`/api/review/${id}`, {
       method: "POST",
-      body: JSON.stringify({ action, code, note }),
+      body: JSON.stringify({ action, code, note, review_token: reviewToken }),
     }),
   absences: () => req<Absence[]>("/api/absences"),
   exceptions: () => req<ExceptionRow[]>("/api/exceptions"),
   chat: (question: string, screen?: ChatScreen, lookup?:ScreenLookup) => req<ChatAnswer>("/api/chat", { method: "POST", body: JSON.stringify({question,screen,lookup}) }),
 };
 
+export const isBillableCoverage = (r: Coverage) => Boolean(r.invoice_ref || (r.status === "FILLED" && (r.coverage_billable || r.billable != null)));
+export const chargesTotal = (rows: Coverage[]) => rows.some(r => r.billable == null) ? null : rows.reduce((sum,r) => sum + Number(r.billable), 0);
 export const money = (v: string | number) =>
   Number(v).toLocaleString("en-US", { style: "currency", currency: "USD", minimumFractionDigits: 2 });
 export const pct = (v: string | number) => `${(Number(v) * 100).toFixed(1)}%`;

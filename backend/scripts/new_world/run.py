@@ -66,9 +66,14 @@ gold = process(Settings(data_dir=DATA, output_dir=tmp / "g", period="2026-10", p
 new = process(Settings(data_dir=W / "data", output_dir=tmp / "n", period=PERIOD, payroll_mode="dry-run"),
               ApiSnapshot.load(W / "snap"), NewWorldReader(), FakePayroll([]))
 
+def notes(result, transform=lambda value: value):
+    return {transform(path.name): transform(path.read_text(encoding="utf-8"))
+            for path in (result.settings.output_dir / "backup_notes").glob("*.txt")}
+
 ok = True
 for name, a, b in (("decisions", decisions(gold, T), decisions(new)), ("kpis", kpis(gold, T), kpis(new)),
-                   ("exceptions", issues(gold, T), issues(new))):
+                   ("exceptions", issues(gold, T), issues(new)), ("AR aging", gold.ar_totals, new.ar_totals),
+                   ("backup notes", notes(gold, T), notes(new))):
     same = a == b
     ok &= same
     print(f"{name:11s} golden {len(a):3d}  new {len(b):3d}  identical: {same}")

@@ -1,7 +1,7 @@
 import { useState } from "react";
 import { ScreenScope, useScreenScope, searchResults } from "./useScreenScope";
 import { CoverageCalculation } from "./FinancialExplanation";
-import { api, Coverage } from "./api";
+import { api, chargesTotal, Coverage, isBillableCoverage } from "./api";
 import { Badge, Card, Drawer, Icon, money, OpenRefs, PageHead, Person, SourcesLink, hhmm, shortDate } from "./ui";
 import { InfoMark, MetricHelp } from "./MetricInfo";
 import { Loadable, useLoad } from "./useLoad";
@@ -39,24 +39,26 @@ export function Billing({ onOpen, initialSite = "" }: { onOpen: OpenRefs; initia
   return (
     <Loadable state={state} what="coverage billing">
       {(all) => {
-        const portfolio = all.filter((x) => x.billable !== null || x.invoice_ref);
+        const portfolio = all.filter(isBillableCoverage);
         const sites = [...new Set(portfolio.map(r => r.building))].sort();
         const words = query.trim().toLowerCase().split(/\s+/).filter(Boolean);
         const rows = portfolio.filter(r => (!site || r.building === site) && words.every(word =>
           [r.posting_id,r.covering_name,r.building,r.date,r.invoice_ref].join(" ").toLowerCase().includes(word)));
-        const unbilled = rows.filter((r) => r.billable !== null && !r.invoice_ref);
+        const unbilled = rows.filter((r) => !r.invoice_ref);
         const billed = rows.filter((r) => r.invoice_ref);
         const mismatched = billed.filter((r) => r.invoiced_amount !== null && r.billable !== null && Number(r.invoiced_amount) !== Number(r.billable));
         const total = rows.reduce((s, r) => s + Number(r.billable ?? 0), 0);
-        const unbilledAmt = unbilled.reduce((s, r) => s + Number(r.billable ?? 0), 0);
+        const unbilledAmt = chargesTotal(unbilled);
 
+        const unbilledLabel = unbilledAmt === null ? "Pending pricing" : money(unbilledAmt);
         const balances = [...new Set(rows.map(r => r.building))].map(name => {
           const shifts = rows.filter(r => r.building === name);
-          const outstanding = shifts.filter(r => r.billable !== null && !r.invoice_ref);
+          const outstanding = shifts.filter(r => !r.invoice_ref);
+          const fullyPriced = outstanding.every(r => r.billable !== null);
           const remaining = outstanding.reduce((sum, r) => sum + Number(r.billable), 0);
           const complete = shifts.every(r => r.billable !== null);
           const expected = shifts.reduce((sum, r) => sum + Number(r.billable ?? 0), 0);
-          return { name, remaining, count: outstanding.length, expected, complete };
+          return { name, remaining, fullyPriced, count: outstanding.length, expected, complete };
         }).sort((a,b) => b.remaining - a.remaining || b.expected - a.expected);
         const largest = Math.max(1, ...balances.map(b => b.expected));
         const issued = billed.reduce((sum,r) => sum + Number(r.invoiced_amount ?? 0), 0);
@@ -69,7 +71,7 @@ export function Billing({ onOpen, initialSite = "" }: { onOpen: OpenRefs; initia
           <div className="task-page billing-page">
             <ScreenScope section="billing" fields={{ building: site, filter: only, status: labels[only], sort: order,
               filtered_billable_shifts: rows.length,
-              unbilled_shifts: unbilled.length, unbilled_dollars: Number(unbilledAmt.toFixed(2)),
+              unbilled_shifts: unbilled.length, unbilled_dollars: unbilledAmt == null ? undefined : Number(unbilledAmt.toFixed(2)),
               ...searchResults(query, shown, "matching_posting_ids", r => r.posting_id) }}/>
             <PageHead title="Coverage billing" />
             <div className="ledger-toolbar"><input type="search" aria-label="Search coverage records" placeholder="Search posting, invoice or employee" value={query} onChange={e=>setQuery(e.target.value)}/>
@@ -79,7 +81,7 @@ export function Billing({ onOpen, initialSite = "" }: { onOpen: OpenRefs; initia
             <div className="report-spread">
               <section className="report-lead">
                 <h2>Awaiting invoice</h2>
-                <button className="lead-value" aria-haspopup="dialog" aria-label={`${money(unbilledAmt)} awaiting invoice. View calculation and sources`} onClick={() => onOpen("Coverage awaiting invoice", unbilled.map(r => ({source:"dispatch_posting",ref:r.posting_id})), {kind:"coverage", amount:unbilledAmt, building:site || undefined, scope:query.trim() ? (site || "All buildings") + " · billing search " + query.trim() : undefined})}>{money(unbilledAmt)} <InfoMark/></button>
+                <button className="lead-value" aria-haspopup="dialog" aria-label={`${unbilledLabel} awaiting invoice. View calculation and sources`} onClick={() => onOpen("Coverage awaiting invoice", unbilled.map(r => ({source:"dispatch_posting",ref:r.posting_id})), {kind:"coverage", amount:unbilledAmt ?? "", building:site || undefined, scope:query.trim() ? (site || "All buildings") + " · billing search " + query.trim() : undefined})}>{unbilledLabel} <InfoMark/></button>
                 <p>{unbilled.length} of {rows.length} billable shifts have no matching invoice line.</p>
                 <div className="balance-foot">
                   <div className="billing-measure metric-with-help"><button onClick={() => onOpen("Contract value of billable shifts", rows.map(r => ({source:"dispatch_posting",ref:r.posting_id})))}><small>Contract value</small><strong>{rows.some(r => r.billable === null) ? "Incomplete" : money(total)}</strong></button>
@@ -92,10 +94,10 @@ export function Billing({ onOpen, initialSite = "" }: { onOpen: OpenRefs; initia
                 <h2>Contract value by building</h2>
                 <div className="invoice-legend"><span><i/>Matched to invoice</span><span><i/>Awaiting invoice</span></div>
                 {balances.map(b => <button key={b.name} className="invoice-chart-row" aria-pressed={site === b.name}
-                  aria-label={b.name + ", " + money(b.remaining) + " awaiting invoice. Filter coverage register"}
+                  aria-label={b.name + ", " + (b.fullyPriced ? money(b.remaining) : "Pending pricing") + " awaiting invoice. Filter coverage register"}
                   onClick={() => { setSite(b.name); setFilter(b.count ? "unbilled" : "all"); }}>
                   <strong translate="no">{b.name}</strong>
-                  <span>{b.count ? money(b.remaining) + " unbilled" : b.complete ? "Fully matched" : "Contract amount unavailable"}</span>
+                  <span>{b.count ? (b.fullyPriced ? money(b.remaining) + " unbilled" : "Pending pricing") : b.complete ? "Fully matched" : "Contract amount unavailable"}</span>
                   {b.complete && b.expected >= b.remaining && b.remaining >= 0 && <i className="invoice-plot" aria-hidden="true">
                     <i style={{width: (b.expected - b.remaining) / largest * 100 + "%"}}/>
                     <i style={{width: b.remaining / largest * 100 + "%"}}/>
@@ -121,7 +123,7 @@ export function Billing({ onOpen, initialSite = "" }: { onOpen: OpenRefs; initia
                         <tr key={r.posting_id} className="clickable" onClick={() => setNote(r)}>
                           <td className="nowrap"><div className="strong">{shortDate(r.date)}</div><div className="xs muted">{r.shift === "D" ? "Day" : "Night"} · <span className="mono">{r.posting_id}</span></div></td>
                           <td className="small" translate="no">{r.building}</td>
-                          <td><Person name={r.covering_name} sub={`${r.fill_type === "OT" ? "Overtime" : "Replacement"}${r.position ? ` for a ${r.position}` : ""}${r.reason === "VACATION" ? " · vacation" : ""}`} /></td>
+                          <td><Person name={r.covering_name} sub={`${r.fill_type === "OT" ? "Overtime" : r.fill_type === "STANDARD" ? "Replacement" : "Fill type unknown"}${r.position ? ` for a ${r.position}` : ""}${r.reason === "VACATION" ? " · vacation" : ""}`} /></td>
                           <td className="r tnum small">{hhmm(r.on_site_in) || "?"} to {hhmm(r.on_site_out) || "?"}</td>
                           <td className="r tnum strong">{r.billable === null ? "Unavailable" : money(r.billable)}</td>
                           <td>{r.invoice_ref ? <><Badge tone={diff ? "warn" : "good"} icon={diff ? "alert" : "check"}>{r.invoice_ref}</Badge>{diff && <div className="xs warn">billed {money(r.invoiced_amount)}</div>}</> : <Badge tone="crit" icon="alert">unbilled</Badge>}</td>
