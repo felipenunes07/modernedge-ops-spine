@@ -1,19 +1,20 @@
 """Review approvals: one write per held absence even when approved twice at once (needs DATABASE_URL)."""
 
-import os
 from datetime import date
 
 import psycopg
 import pytest
 
-URL = os.environ.get("DATABASE_URL", "")
-pytestmark = pytest.mark.skipif(not URL, reason="needs DATABASE_URL")
 
 
-def test_a_held_absence_can_be_claimed_for_writing_only_once():
-    from app.api import claim_for_review, release_claim
+def test_a_held_absence_can_be_claimed_for_writing_only_once(scratch_db_url, monkeypatch):
+    URL = scratch_db_url
+    from app import api
     from app.store import Store
     Store(URL)
+    import dataclasses
+    monkeypatch.setattr(api, "settings", dataclasses.replace(api.settings, database_url=URL))
+    claim_for_review, release_claim = api.claim_for_review, api.release_claim
     with psycopg.connect(URL) as c:
         aid = c.execute("INSERT INTO absence (source, source_ref, date, decision, reason) VALUES "
                         "('test', 'claim', %s, 'held_for_review', 'test') RETURNING id", [date(2026, 10, 14)]).fetchone()[0]
@@ -27,7 +28,8 @@ def test_a_held_absence_can_be_claimed_for_writing_only_once():
             c.execute("DELETE FROM absence WHERE id = %s", [aid])
 
 
-def test_review_decisions_survive_the_next_run(tmp_path):
+def test_review_decisions_survive_the_next_run(tmp_path, scratch_db_url):
+    URL = scratch_db_url
     """Approve a held absence, run the pipeline again: it stays written with the reviewer's code."""
     from pathlib import Path
 

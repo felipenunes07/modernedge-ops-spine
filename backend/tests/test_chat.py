@@ -1,19 +1,17 @@
 """The chatbot's guardrails, against a real Postgres (skipped without DATABASE_URL)."""
 
 import json
-import os
 
 import psycopg
 import pytest
 
 from app.chat import Citation, run_sql, verify_citations
 
-URL = os.environ.get("DATABASE_URL", "")
-pytestmark = pytest.mark.skipif(not URL, reason="needs DATABASE_URL")
 
 
 @pytest.fixture(scope="module")
-def db():
+def db(scratch_db_url):
+    URL = scratch_db_url
     from app.store import Store
     Store(URL)
     with psycopg.connect(URL) as c:
