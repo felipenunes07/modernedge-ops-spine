@@ -113,3 +113,45 @@ def test_jury_duty_ignores_notice():
 def test_family_emergency_and_personal_are_unpaid_whatever_the_notice():
     assert codes(ent(), [req("FAMILY_EMERGENCY", date(2026, 10, 6), datetime(2026, 10, 6, 4, 0), datetime(2026, 10, 6, 7, 0))]) == ["FEM"]
     assert codes(ent(), [req("PERSONAL", date(2026, 10, 14), datetime(2026, 10, 14, 15, 0), NIGHT_14)]) == ["PER"]
+
+
+# ---------------------------------------------------------------- exact boundaries of Article 14
+import pytest  # noqa: E402
+from datetime import date as _d, datetime as _dt, timedelta as _td  # noqa: E402
+
+from app.absence_rules import AbsenceRequest as _Req, Entitlement as _Ent, code_absences as _code  # noqa: E402
+
+_DAY = _d(2026, 10, 20)
+
+
+def _ent(**k):
+    base = dict(union_member=True, employment_type="PERMANENT", hire_date=_DAY - _td(days=90),
+                sick_days_remaining=1, clinic_day_used=False)
+    return _Ent(**{**base, **k})
+
+
+def _req(kind, on=_DAY, notice=_td(hours=4)):
+    start = _dt.combine(on, _dt.min.time()).replace(hour=7)
+    return _Req(f"{kind}{on}", kind, on, start - notice, start)
+
+
+def _codes(ent, reqs):
+    return [c.code for c in _code(ent, reqs)]
+
+
+@pytest.mark.parametrize("ent, reqs, expected", [
+    (_ent(), [_req("SICK")], ["SKP"]),                                              # day 90, exactly 4 hours
+    (_ent(hire_date=_DAY - _td(days=89)), [_req("SICK")], ["SKU"]),                 # day 89 is still probation
+    (_ent(), [_req("SICK", notice=_td(hours=4) - _td(minutes=1))], ["LTN"]),        # one minute short
+    (_ent(), [_req("SICK"), _req("SICK", _DAY + _td(1))], ["SKP", "SKU"]),          # one day left
+    (_ent(), [_req("SICK", _DAY + _td(1)), _req("SICK")], ["SKP", "SKU"]),          # given out of order
+    (_ent(), [_req("SICK", notice=_td(hours=1)), _req("SICK", _DAY + _td(1))], ["LTN", "SKP"]),  # late keeps the day
+    (_ent(sick_days_remaining=0), [_req("SICK")], ["SKU"]),
+    (_ent(employment_type="TEMP"), [_req("SICK")], ["SKU"]),                        # 14.10
+    (_ent(union_member=False), [_req("JURY", notice=_td(0))], ["JRY"]),             # 14.6 applies to all, no notice
+    (_ent(union_member=False), [_req("BEREAVEMENT")], ["BRV"]),                     # 14.5 applies to all
+    (_ent(clinic_day_used=True), [_req("CLINIC")], ["PER"]),
+    (_ent(), [_req("BEREAVEMENT", _DAY + _td(i)) for i in range(4)], ["BRV", "BRV", "BRV", None]),  # 4th day: review
+])
+def test_article_14_at_its_exact_boundaries(ent, reqs, expected):
+    assert _codes(ent, reqs) == expected
