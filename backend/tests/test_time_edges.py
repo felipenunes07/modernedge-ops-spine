@@ -262,3 +262,32 @@ def test_a_punch_without_a_year_takes_it_from_the_export_not_from_the_machine_cl
         "1,A B,S,OUT,12/30 06:00,D\n", encoding="utf-8")
     punches, _ = read_punches(tmp_path)
     assert [p.at for p in punches] == [datetime(2026, 12, 29, 22, 0), datetime(2026, 12, 30, 6, 0)]
+
+
+@pytest.mark.parametrize("day", [date(2026, 3, 8), date(2026, 11, 1), date(2027, 3, 14), date(2027, 11, 7)])
+@pytest.mark.parametrize("shift", ["DAY", "NIGHT"])
+def test_daylight_saving_never_changes_a_notice_decision(day, shift):
+    """Four hours of notice are four real hours: every call minute in the 24 hours before the shift, including
+    the hour a spring-forward night skips and the hour a fall-back night repeats, is judged on elapsed time."""
+    from datetime import timedelta, timezone
+    from zoneinfo import ZoneInfo
+
+    from app.absence_rules import NOTICE_REQUIRED, AbsenceRequest, has_notice
+    from app.attendance import SHIFT_TIMES
+    ny = ZoneInfo("America/New_York")
+    start = datetime.combine(day, SHIFT_TIMES[shift][0])
+    t = start - timedelta(hours=24)
+    while t < start:
+        real = (start.replace(tzinfo=ny).astimezone(timezone.utc) - t.replace(tzinfo=ny).astimezone(timezone.utc))
+        assert has_notice(AbsenceRequest("r", "SICK", day, t, start, "America/New_York")) == (real >= NOTICE_REQUIRED), t
+        t += timedelta(minutes=1)
+
+
+def test_notice_across_the_spring_forward_night_is_counted_in_real_hours():
+    from app.absence_rules import AbsenceRequest, has_notice
+    start = datetime(2026, 3, 8, 7, 0)
+    assert has_notice(AbsenceRequest("r", "SICK", start.date(), datetime(2026, 3, 8, 2, 30), start)) is False  # 3.5 real hours
+    assert has_notice(AbsenceRequest("r", "SICK", start.date(), datetime(2026, 3, 8, 1, 59), start)) is True   # 4h01
+    # the same wall times on an ordinary Sunday
+    plain = datetime(2026, 3, 15, 7, 0)
+    assert has_notice(AbsenceRequest("r", "SICK", plain.date(), datetime(2026, 3, 15, 2, 59), plain)) is True

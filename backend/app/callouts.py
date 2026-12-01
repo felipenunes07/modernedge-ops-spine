@@ -367,7 +367,8 @@ def uses_balance(c: CodedAbsence) -> bool:
     return c.code in ("SKP", "CLN") or "no sick days left" in c.rule or "already used" in c.rule
 
 
-def code_events(events: list[AbsenceEvent], period: tuple[date, date], accepted_codes: set[str] | None = None) -> None:
+def code_events(events: list[AbsenceEvent], period: tuple[date, date], accepted_codes: set[str] | None = None,
+                zones: dict[str, str] | None = None) -> None:
     """Apply Article 14 per employee in date order. Held events do not consume balances."""
     by_emp: dict[str, list[AbsenceEvent]] = defaultdict(list)
     for ev in events:
@@ -397,7 +398,8 @@ def code_events(events: list[AbsenceEvent], period: tuple[date, date], accepted_
 
         def req(ev, when):
             start = datetime.combine(ev.date, SHIFT_START[ev.shift])
-            return AbsenceRequest(f"{ev.message.source}|{ev.message.ref}|{ev.date}", ev.kind, ev.date, when, start)
+            zone = (zones or {}).get(ev.building) or "America/New_York"
+            return AbsenceRequest(f"{ev.message.source}|{ev.message.ref}|{ev.date}", ev.kind, ev.date, when, start, zone)
 
         # re-run until no new hold appears, so a held absence never consumes a balance
         for _ in range(len(emp_events) + 1):

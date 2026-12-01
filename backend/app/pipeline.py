@@ -248,7 +248,7 @@ def process(s: Settings, snap: ApiSnapshot, reader, payroll, store=None) -> RunR
         events += co.expand(ev)
     events = co.attach_confirmations(events, xlog)
     events = co.dedupe(events, xlog)
-    co.code_events(events, (start, end), payroll_codes)
+    co.code_events(events, (start, end), payroll_codes, {n: b.timezone for n, b in buildings.items()})
 
     # a person's review decision outlives the run that asked for it
     apply_reviews(events, store.review_decisions() if store else {}, payroll_codes)

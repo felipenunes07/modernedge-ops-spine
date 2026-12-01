@@ -11,6 +11,7 @@ from psycopg.rows import dict_row
 from pydantic import BaseModel
 
 from . import chat
+from .absence_rules import elapsed
 from .clients import PayrollClient
 from .config import Settings
 from .payroll_writer import Audit, PayrollWriter, Submission, absence_key
@@ -241,7 +242,7 @@ def journey(absence_id: int):
     notice_hours = None
     if a["received_at"] and a["date"] and a["shift"] in SHIFT_START:
         start = datetime.combine(a["date"], datetime.strptime(SHIFT_START[a["shift"]], "%H:%M").time())
-        notice_hours = round((start - a["received_at"]).total_seconds() / 3600, 2)
+        notice_hours = round(elapsed(a["received_at"], start).total_seconds() / 3600, 2)
     employee = q("SELECT * FROM employee WHERE id = %s", [a["employee_id"]]) if a["employee_id"] else []
     building = q("SELECT * FROM building WHERE name = %s", [a["building"]]) if a["building"] else []
     coverage = q("SELECT * FROM coverage WHERE (absent_employee_id = %s AND date = %s) OR posting_id = %s "

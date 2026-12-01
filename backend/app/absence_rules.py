@@ -6,8 +6,9 @@ earlier in the month reduce what is available later.
 """
 
 from dataclasses import dataclass, replace
-from datetime import date, datetime, timedelta
+from datetime import date, datetime, timedelta, timezone
 from typing import Literal
+from zoneinfo import ZoneInfo
 
 AbsenceKind = Literal["SICK", "CLINIC", "BEREAVEMENT", "JURY", "FAMILY_EMERGENCY", "PERSONAL"]
 
@@ -36,6 +37,7 @@ class AbsenceRequest:
     date: date
     received_at: datetime  # when the call-out reached the employer (naive local time)
     shift_start: datetime  # naive local time
+    zone: str = "America/New_York"  # the building's clock, for the hours between the two
 
 
 @dataclass(frozen=True)
@@ -47,8 +49,14 @@ class CodedAbsence:
     review_reason: str | None = None
 
 
+def elapsed(earlier: datetime, later: datetime, zone: str = "America/New_York") -> timedelta:
+    """Real time between two wall-clock readings, so a clock change overnight adds or removes its hour."""
+    z = ZoneInfo(zone)
+    return later.replace(tzinfo=z).astimezone(timezone.utc) - earlier.replace(tzinfo=z).astimezone(timezone.utc)
+
+
 def has_notice(r: AbsenceRequest) -> bool:
-    return r.shift_start - r.received_at >= NOTICE_REQUIRED
+    return elapsed(r.received_at, r.shift_start, r.zone) >= NOTICE_REQUIRED
 
 
 def past_probation(e: Entitlement, on: date) -> bool:
