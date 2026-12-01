@@ -107,3 +107,22 @@ def test_the_period_falls_back_to_the_call_log_and_breaks_ties_by_the_later_mont
     assert derive_period([], [SimpleNamespace(logged_at=datetime(2026, 10, 2))]) == "2026-10"
     with pytest.raises(RuntimeError, match="PERIOD"):
         derive_period([], [])
+
+
+@pytest.mark.parametrize("tail", [" through October 15, 2026.", " until October 15, 2026.",
+                                  " for the period ending October 15, 2026.", " on a temporary basis."])
+def test_a_temporary_post_change_is_flagged_not_applied_silently_as_permanent(tail):
+    t = corlett()
+    log = ExceptionLog()
+    parse_amendment(Path("a.pdf"), "AMENDMENT NO. 3 Effective October 1, 2026, the number of night posts at Corlett "
+                                   "Building stated in Schedule B is increased from 7 to 9" + tail, t, log, None)
+    assert any("temporary" in r.issue.lower() for r in log.rows), [r.issue for r in log.rows]
+
+
+def test_a_permanent_post_change_raises_no_temporary_flag():
+    t = corlett()
+    log = ExceptionLog()
+    parse_amendment(Path("a.pdf"), "AMENDMENT NO. 3 Effective October 1, 2026, the number of night posts at Corlett "
+                                   "Building stated in Schedule B is increased from 7 to 9.", t, log, None)
+    assert t[0].posts_on(date(2026, 10, 2)) == (3, 9)
+    assert not any("temporary" in r.issue.lower() for r in log.rows)

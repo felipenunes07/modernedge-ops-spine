@@ -169,6 +169,9 @@ POST_CHANGE = re.compile(
 )
 
 
+TIME_LIMIT = re.compile(r"\b(?:through|until|till|ending|expir\w*|terminat\w*|temporar\w*|interim|pilot|revert\w*)\b", re.I)
+
+
 PRICING_WORDS = re.compile(r"mark[- ]?up|percentage|cost[- ]plus|monthly fee|billable|exhibit c|backup note|template|rate",
                            re.I)
 
@@ -180,6 +183,12 @@ def parse_amendment(path: Path, text: str, terms: list[BuildingTerms], log: Exce
     changes = [("POSTS", m["building"].strip(), m["shift"].upper(), int(m["old"]), int(m["new"]), _long_date(m["eff"]))
                for m in POST_CHANGE.finditer(flat)]
     other_clauses = bool(PRICING_WORDS.search(POST_CHANGE.sub("", flat)))
+    for m in POST_CHANGE.finditer(flat):
+        rest = re.split(r"\.(?:\s|$)", flat[m.end():], maxsplit=1)[0]
+        if TIME_LIMIT.search(rest):
+            log.add(path.name, m["building"].strip(),
+                    f"temporary post change: '{m.group(0)}{rest}' has an end the parser does not apply",
+                    "applied from its effective date with no end; review the amendment", 0.4)
     extracted = None
     if reader is not None:
         try:
