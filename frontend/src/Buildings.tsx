@@ -1,6 +1,8 @@
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import { Absence, api, DaySummary, KpiRow, ShiftView } from "./api";
 import { Badge, Card, Code, Icon, Meter, money, money0, OpenRefs, pct, Person, SourcesLink, Tone, hhmm, shortDate } from "./ui";
+import "./buildings.css";
+import { initialShift, ShiftCoverage } from "./ShiftCoverage";
 import { Loadable, useLoad } from "./useLoad";
 
 const STATUS: Record<string, { label: string; tone: Tone }> = {
@@ -14,76 +16,35 @@ const STATUS: Record<string, { label: string; tone: Tone }> = {
   "unexpected punch": { label: "Unexpected punch", tone: "crit" },
 };
 
-function Header({ k, onOpen }: { k: KpiRow; onOpen: OpenRefs }) {
+function BuildingLedger({ k, onOpen }: { k: KpiRow; onOpen: OpenRefs }) {
   const f = k.figures;
-  const stat = (label: string, value: string, refKey: keyof KpiRow["refs"], tone?: string) => (
-    <button className="figure" style={{ textAlign: "left", margin: 0, padding: "6px 10px" }} onClick={() => onOpen(`${k.building}: ${label} ${value}`, refKey === "callout_shifts" ? [...(k.refs.callout_shifts ?? []), ...(k.refs.scheduled_shifts ?? [])] : k.refs[refKey] ?? [])}>
-      <div className="xs muted strong">{label}</div>
-      <div className={`strong tnum ${tone ?? ""}`} style={{ fontSize: 18 }}>{value}</div>
-    </button>
-  );
-  return (
-    <Card className="building-header">
-      <div>
-        <div className="building-identity">
-          <div className="eyebrow">{k.client}</div>
-          <h1>{k.building}</h1>
-          <div className="chips" style={{ marginTop: 8 }}>
-            <Badge tone="neutral">{k.pricing === "COST_PLUS" ? "Cost plus" : "Fixed monthly fee"}</Badge>
-            <button className="post-source" title="View staffing records" onClick={() => onOpen(`${k.building} · staffing`, k.refs.headcount_variance ?? [])}><Badge tone={f.headcount_variance < 0 ? "crit" : "good"} icon={f.headcount_variance < 0 ? "alert" : "check"}>
-              {f.active_headcount} of {f.contracted_headcount} posts staffed
-            </Badge></button>
-          </div>
-        </div>
-        <div className="building-metrics">
-          {stat("Revenue", money0(f.revenue), "revenue")}
-          {stat("Labor", money0(f.labor_cost), "labor_cost")}
-          {stat("Margin", pct(f.gross_margin_pct), "gross_margin", f.gross_margin_pct !== "" && Number(f.gross_margin_pct) < 0.05 ? "warn" : "")}
-          {stat("Call-outs", `${f.callout_shifts} · ${pct(f.callout_rate)}`, "callout_shifts")}
-          {stat("Fill rate", pct(f.fill_rate), "fill_rate", Number(f.fill_rate) < 0.8 ? "warn" : "")}
-          {stat("OT", `${Number(f.overtime_hours)} h · ${money0(f.overtime_dollars)}`, "overtime_hours")}
-          {f.unbilled_coverage_count > 0 && stat("Unbilled", money(f.unbilled_coverage_dollars), "unbilled_coverage_count", "crit")}
-        </div>
-      </div>
-    </Card>
-  );
+  const metrics: [string, string, keyof KpiRow["refs"]][] = [
+    ["Revenue", money(f.revenue), "revenue"],
+    ["Labor cost", money(f.labor_cost), "labor_cost"],
+    ["Gross margin", pct(f.gross_margin_pct), "gross_margin"],
+    ["Unbilled coverage", money(f.unbilled_coverage_dollars), "unbilled_coverage_dollars"],
+    ["Call-out rate", pct(f.callout_rate), "callout_shifts"],
+    ["Dispatch fill rate", pct(f.fill_rate), "fill_rate"],
+    ["Overtime", `${Number(f.overtime_hours)} h · ${money0(f.overtime_dollars)}`, "overtime_hours"],
+  ];
+  return <section className="ops-panel"><h2>Monthly figures</h2>
+    <div className="ledger-rows">{metrics.map(([label, value, key]) => <button key={key} onClick={() => onOpen(
+      `${k.building} · ${label}`, key === "callout_shifts" ? [...(k.refs[key] ?? []), ...(k.refs.scheduled_shifts ?? [])] : k.refs[key] ?? []
+    )}><span>{label}</span><strong>{value}</strong><Icon name="link" size={12}/></button>)}</div>
+  </section>;
 }
 
-function Calendar({ days, day, shift, pick }: { days: DaySummary[]; day: string; shift: string; pick: (d: string, s: string) => void }) {
-  const dates = [...new Set(days.map((d) => d.date))];
-  const get = (d: string, s: string) => days.find((x) => x.date === d && x.shift === s);
-  return (
-    <Card title="Coverage by shift" sub="Each cell shows people on post against contracted staffing."
-      actions={<select aria-label="Roster date" value={day} onChange={e => pick(e.target.value, shift)}>
-        {dates.map(d => <option key={d} value={d}>{shortDate(d)}</option>)}
-      </select>}>
-      <div className="table-wrap">
-        <div className="cal" style={{ gridTemplateColumns: `48px repeat(${dates.length}, minmax(30px, 1fr))`, minWidth: 48 + dates.length * 32 }}>
-          <span />
-          {dates.map((d) => <span key={d} className="xs muted" style={{ textAlign: "center" }}>{new Date(`${d}T12:00`).toLocaleDateString("en-US", { weekday: "narrow" })}</span>)}
-          {(["DAY", "NIGHT"] as const).map((s) => (
-            <Row key={s} label={s === "DAY" ? "Day" : "Night"}>
-              {dates.map((d) => {
-                const c = get(d, s);
-                const gap = c ? c.contracted - c.on_post : 0;
-                return (
-                  <button key={d} aria-label={`${shortDate(d)}, ${s.toLowerCase()} shift, ${c ? `${c.on_post} of ${c.contracted} on post` : "no data"}`} aria-pressed={d === day && s === shift} className={`cal-cell ${gap >= 2 ? "gap" : gap === 1 ? "short" : ""} ${d === day && s === shift ? "on" : ""}`}
-                    onClick={() => pick(d, s)} title={c ? `${shortDate(d)} ${s.toLowerCase()}: ${c.on_post} on post of ${c.contracted}; ${c.absent} out; ${c.open_posts} unfilled` : ""}>
-                    <span className="d">{Number(d.slice(8))}</span>
-                    <span className="v">{c ? `${c.on_post}/${c.contracted}` : "-"}</span>
-                  </button>
-                );
-              })}
-            </Row>
-          ))}
-        </div>
-      </div>
-    </Card>
-  );
-}
-
-function Row({ label, children }: { label: string; children: React.ReactNode }) {
-  return <><span className="cal-label">{label}</span>{children}</>;
+function BuildingDirectory({ rows, current, select, onOpen }: { rows: KpiRow[]; current: string; select: (name: string) => void; onOpen: OpenRefs }) {
+  return <section className="ops-panel directory"><h2>Building directory</h2>
+    <table><thead><tr><th>Building</th><th>Roster</th><th>Unbilled</th></tr></thead>
+      <tbody>{rows.map(r => <tr key={r.building} className={r.building === current ? "selected" : ""}>
+        <td><button aria-pressed={r.building === current} onClick={() => select(r.building)}>{r.building}</button></td>
+        <td><button className={r.figures.headcount_variance < 0 ? "deficit" : ""} aria-label={`${r.building} staffing records`} onClick={() => onOpen(`${r.building} · staffing`, r.refs.headcount_variance ?? [])}>{r.figures.active_headcount} / {r.figures.contracted_headcount}</button></td>
+        <td><button aria-label={`${r.building} unbilled coverage records`} onClick={() => onOpen(`${r.building} · unbilled coverage`, r.refs.unbilled_coverage_dollars ?? [])}>{money(r.figures.unbilled_coverage_dollars)}</button></td>
+      </tr>)}</tbody>
+    </table>
+    <p className="table-note">Roster shows active employees / contracted posts.</p>
+  </section>;
 }
 
 function Roster({ view, onOpen, journeyFor }: { view: ShiftView; onOpen: OpenRefs; journeyFor: (employeeId: string | null) => (() => void) | null }) {
@@ -91,7 +52,7 @@ function Roster({ view, onOpen, journeyFor }: { view: ShiftView; onOpen: OpenRef
   const contracted = view.contracted ?? 0;
   return (
     <Card flush title={`${shortDate(view.date)} · ${view.shift === "DAY" ? "Day shift 07:00 to 15:00" : "Night shift 16:00 to 00:00"}`}
-      sub="Who was assigned, who clocked in and out, who was out and why, and who covered"
+      className="roster-panel" sub="Shift roster"
       actions={
         <div style={{ minWidth: 220 }}>
           <div className="small" style={{ display: "flex", justifyContent: "space-between", marginBottom: 4 }}>
@@ -133,6 +94,9 @@ function Roster({ view, onOpen, journeyFor }: { view: ShiftView; onOpen: OpenRef
 export function Buildings({ selected, select, onOpen, onJourney }: { selected: string | null; select: (b: string) => void; onOpen: OpenRefs; onJourney: (id: number) => void }) {
   const kpis = useLoad(api.kpis);
   const absences = useLoad(api.absences);
+  const roster = useRef<HTMLDivElement>(null);
+  const jump = useRef(false);
+  const [daysLoaded, setDaysLoaded] = useState("");
   const [days, setDays] = useState<DaySummary[]>([]);
   const [day, setDay] = useState("");
   const [shift, setShift] = useState<"DAY" | "NIGHT">("NIGHT");
@@ -143,12 +107,12 @@ export function Buildings({ selected, select, onOpen, onJourney }: { selected: s
   useEffect(() => {
     if (!building) return;
     let current = true;
+    jump.current = false;
     setErr(null); setDay(""); setView(null); setDays([]);
     api.days(building).then((d) => {
       if (!current) return;
-      setDays(d);
-      // open on the most eventful shift of the month, so the page starts on something worth seeing
-      const worst = [...d].sort((a, b) => (b.contracted - b.on_post) - (a.contracted - a.on_post) || b.absent - a.absent)[0];
+      setDays(d); setDaysLoaded(building);
+      const worst = initialShift(d);
       if (worst) { setDay(worst.date); setShift(worst.shift as "DAY" | "NIGHT"); }
     }, (e) => { if (current) setErr(String(e)); });
     return () => { current = false; };
@@ -160,6 +124,14 @@ export function Buildings({ selected, select, onOpen, onJourney }: { selected: s
     api.shift(building, day, shift).then(result => { if (current) setView(result); }, e => { if (current) setErr(String(e)); });
     return () => { current = false; };
   }, [building, day, shift]);
+
+  useEffect(() => {
+    if (jump.current && view?.building === building && view.date === day && view.shift === shift) {
+      jump.current = false;
+      roster.current?.focus({ preventScroll: true });
+      roster.current?.scrollIntoView({ block: "start" });
+    }
+  }, [view, building, day, shift]);
 
   const absenceIndex = useMemo(() => new Map((absences.data ?? []).filter((a: Absence) => a.employee_id && a.date).map((a) => [`${a.employee_id}|${a.date}`, a.id])), [absences.data]);
   const journeyFor = (emp: string | null) => {
@@ -173,25 +145,29 @@ export function Buildings({ selected, select, onOpen, onJourney }: { selected: s
         const k = d.buildings.find((b) => b.building === building) ?? d.buildings[0];
         if (!k) return <Card><p className="empty">No buildings in this service period.</p></Card>;
         return (
-          <div className="grid-1-3 building-workspace">
-            <nav className="rail" aria-label="Buildings"><h2 className="rail-title">Buildings</h2>
-              {d.buildings.map((b) => {
-                const f = b.figures;
-                const bad = f.headcount_variance < 0 || f.unbilled_coverage_count > 0;
-                return (
-                  <button key={b.building} className={`rail-item ${b.building === k.building ? "on" : ""}`} onClick={() => select(b.building)}>
-                    <div className="row"><span className="strong">{b.building}</span>{bad ? <Badge tone="crit" icon="alert">{f.headcount_variance < 0 ? `${f.headcount_variance}` : "!"}</Badge> : <Badge tone="good" icon="check">ok</Badge>}</div>
-                    <div className="xs muted">{b.client}</div>
-                    <Meter value={f.active_headcount} max={f.contracted_headcount} tone={f.headcount_variance < 0 ? "crit" : undefined} />
-                  </button>
-                );
-              })}
-            </nav>
-            <div className="stack" style={{ minWidth: 0 }}>
-              <Header k={k} onOpen={onOpen} />
-              {err && <div className="card load-error"><strong>Could not load this building's shifts.</strong><span className="muted">{err}</span></div>}
-              {days.length > 0 && <Calendar days={days} day={day} shift={shift} pick={(dd, s) => { setDay(dd); setShift(s as "DAY" | "NIGHT"); }} />}
-              {view && <Roster view={view} onOpen={onOpen} journeyFor={journeyFor} />}
+          <div className="ops-workspace">
+            <header className="site-header">
+              <div><div className="site-client">{k.client}</div><h1>{k.building}</h1>
+                <p>{k.pricing === "COST_PLUS" ? "Cost-plus agreement" : "Fixed monthly fee"}<span>·</span>
+                  <button onClick={() => onOpen(`${k.building} · contracted posts`, k.refs.contracted_headcount ?? [])}>{k.figures.contracted_headcount} contracted posts <Icon name="link" size={12}/></button>
+                </p>
+              </div>
+              <label className="site-select">Building<select value={k.building} onChange={e => select(e.target.value)}>{d.buildings.map(b => <option key={b.building}>{b.building}</option>)}</select></label>
+            </header>
+            <div className="operations-grid">
+              <div className="ops-column">
+                {err && <div className="card load-error" role="alert"><strong>Could not load shift records.</strong><span>{err}</span></div>}
+                {day && daysLoaded === k.building && days.length > 0 ? <ShiftCoverage key={k.building} days={days} day={day} shift={shift} pick={(date, s, inspect) => {
+                    if (inspect && view?.building === building && view.date === date && view.shift === s) {
+                      roster.current?.focus({ preventScroll: true });
+                      roster.current?.scrollIntoView({ block: "start" });
+                    } else jump.current = Boolean(inspect);
+                    setDay(date); setShift(s);
+                  }} />
+                  : !err && <p className="empty">{daysLoaded === k.building ? "No shift records in this period." : "Loading shift coverage…"}</p>}
+                {view && view.building === k.building && view.date === day && view.shift === shift && <div ref={roster} tabIndex={-1} aria-label="Selected shift roster"><Roster view={view} onOpen={onOpen} journeyFor={journeyFor} /></div>}
+              </div>
+              <div className="ops-column"><BuildingDirectory rows={d.buildings} current={k.building} select={select} onOpen={onOpen}/><BuildingLedger k={k} onOpen={onOpen}/></div>
             </div>
           </div>
         );

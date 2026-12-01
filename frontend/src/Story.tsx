@@ -8,7 +8,6 @@ const n = (v: string | number | null | undefined) => Number(v ?? 0);
 export type HeroStat = { label: string; value: string; sub: string; tone?: "crit" | "warn" | "good"; refs: Ref[]; title: string };
 
 export function PortfolioHeader({ month, buildings, clients, stats, onOpen }: { month: string; buildings: number; clients: number; stats: HeroStat[]; onOpen: OpenRefs }) {
-  const icons = ["billing", "overview", "clock", "payroll"];
   return <>
     <header className="portfolio-banner">
       <div className="period-label"><span /> Service month · {month || "Unavailable"}</div>
@@ -16,8 +15,8 @@ export function PortfolioHeader({ month, buildings, clients, stats, onOpen }: { 
       <p>{buildings} buildings <i /> {clients} clients</p>
     </header>
     <div className="portfolio-metrics">
-      {stats.map((s, i) => <button key={s.label} className={`portfolio-metric ${s.tone ?? ""}`} onClick={() => onOpen(s.title, s.refs)} title={`View sources for ${s.label}`}>
-        <span className="metric-top"><span className="metric-icon"><Icon name={icons[i]} size={16}/></span>{s.label}<span className="source-icon"><Icon name="link" size={13}/></span></span>
+      {stats.map((s) => <button key={s.label} className={`portfolio-metric ${s.tone ?? ""}`} onClick={() => onOpen(s.title, s.refs)} title={`View sources for ${s.label}`}>
+        <span className="metric-top">{s.label}<span className="source-icon"><Icon name="link" size={13}/></span></span>
         <strong>{s.value}</strong><small>{s.sub}</small>
       </button>)}
     </div>

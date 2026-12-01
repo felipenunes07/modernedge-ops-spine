@@ -22,7 +22,22 @@ export function Comparison({ rows, onOpen, onBuilding }: { rows: KpiRow[]; onOpe
   const span = high - low || 1;
   const zero = -low / span * 100;
 
-  return <Card className="comparison" title="Building comparison" sub="Ranked by selected metric"
+  const first = ranked.find(row => row.figures[measure] !== "");
+  let summary = "No reported values for this metric.";
+  if (first) {
+    const top = first.figures;
+    if (measure === "revenue" || measure === "unbilled_coverage_dollars") {
+      const total = values.reduce((sum, value) => sum + value, 0);
+      const metric = measure === "revenue" ? "portfolio revenue" : "unbilled coverage";
+      summary = total > 0 ? `${first.building} accounts for ${pct(Number(top[measure]) / total)} of ${metric}.` : `Total ${metric} is ${money(total)}.`;
+    } else if (measure === "callout_rate") {
+      summary = `${first.building} recorded ${top.callout_shifts} call-out shifts out of ${top.scheduled_shifts} scheduled.`;
+    } else {
+      summary = `${first.building} earned ${money(top.gross_margin)} in gross margin on ${money(top.revenue)} of revenue.`;
+    }
+  }
+
+  return <Card className="comparison" title="Building comparison" sub={summary}
     actions={<select aria-label="Comparison metric" value={measure} onChange={e => setMeasure(e.target.value as Measure)}>
       {Object.entries(measures).map(([key, item]) => <option value={key} key={key}>{item.label}</option>)}
     </select>}>

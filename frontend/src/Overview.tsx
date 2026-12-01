@@ -3,7 +3,7 @@ import { Absence, ArBucket, api, KpiRow, Ref, RunInfo } from "./api";
 import { Comparison } from "./Comparison";
 import { KpiTable } from "./KpiTable";
 import { DailyChart, Featured, PortfolioHeader, HeroStat, pickFeatured, Pipeline } from "./Story";
-import { Badge, Card, Code, CODE_LABEL, Icon, Meter, money, money0, moneyShort, OpenRefs, pct, SourcesLink, useTip } from "./ui";
+import { Card, Code, CODE_LABEL, Icon, money, money0, OpenRefs, pct, SourcesLink, useTip } from "./ui";
 import { Loadable, useLoad } from "./useLoad";
 
 type Nav = { building: (name: string) => void; absences: (filter: { building?: string; date?: string }) => void; journey: (id: number) => void };
@@ -98,45 +98,25 @@ function Attention({ alerts, onOpen, go }: { alerts: Alert[]; onOpen: OpenRefs; 
   );
 }
 
-function BuildingCards({ rows, go }: { rows: KpiRow[]; go: Nav }) {
-  return (
-    <div className="bcards">
-      {rows.map((r) => {
+function StaffingTable({ rows, go, onOpen }: { rows: KpiRow[]; go: Nav; onOpen: OpenRefs }) {
+  const ordered = [...rows].sort((a, b) => a.figures.headcount_variance - b.figures.headcount_variance || Number(b.figures.overtime_hours) - Number(a.figures.overtime_hours));
+  return <Card flush title="Staffing by building" sub="Largest staffing deficits first. Ties are ordered by overtime hours.">
+    <div className="table-wrap"><table className="t">
+      <thead><tr><th>Building</th><th className="r">Active / contract</th><th className="r">Staffing gap</th><th className="r">Dispatch fill</th><th className="r">Overtime</th></tr></thead>
+      <tbody>{ordered.map(r => {
         const f = r.figures;
-        const short = f.headcount_variance < 0;
-        const issues = (short ? 1 : 0) + (f.unbilled_coverage_count > 0 ? 1 : 0) + (n(f.fill_rate) < 0.8 ? 1 : 0);
-        return (
-          <button key={r.building} className="bcard" onClick={() => go.building(r.building)}>
-            <div className="bcard-head">
-              <div>
-                <div className="bcard-name">{r.building}</div>
-                <div className="bcard-sub">{r.client}</div>
-              </div>
-              {issues === 0 ? <Badge tone="good" icon="check">On track</Badge> : <Badge tone={short || f.unbilled_coverage_count > 0 ? "crit" : "warn"} icon="alert">{issues} issue{issues > 1 ? "s" : ""}</Badge>}
-            </div>
-            <div>
-              <div className="small" style={{ display: "flex", justifyContent: "space-between", marginBottom: 4 }}>
-                <span className="muted">Staffed posts</span>
-                <span className="strong tnum">{f.active_headcount} / {f.contracted_headcount}</span>
-              </div>
-              <Meter value={f.active_headcount} max={f.contracted_headcount} tone={short ? "crit" : undefined} />
-            </div>
-            <div className="bcard-stats">
-              <div className="kv-mini"><div className="k">Revenue</div><div className="v">{moneyShort(f.revenue)}</div></div>
-              <div className="kv-mini"><div className="k">Margin</div><div className="v">{pct(f.gross_margin_pct)}</div></div>
-              <div className="kv-mini"><div className="k">Call-outs</div><div className="v">{pct(f.callout_rate)}</div></div>
-            </div>
-            <div className="bcard-foot">
-              <Badge tone="neutral">{r.pricing === "COST_PLUS" ? "Cost plus" : "Fixed fee"}</Badge>
-              <Badge tone={n(f.fill_rate) < 0.8 ? "warn" : "neutral"}>Fill {pct(f.fill_rate, 0)}</Badge>
-              {n(f.overtime_hours) > 0 && <Badge tone="neutral">{n(f.overtime_hours)} OT h</Badge>}
-              {f.unbilled_coverage_count > 0 && <Badge tone="crit">{money0(f.unbilled_coverage_dollars)} unbilled</Badge>}
-            </div>
-          </button>
-        );
-      })}
-    </div>
-  );
+        const cell = (label: string, key: keyof KpiRow["refs"], value: string) => <button className="figure" onClick={() => onOpen(`${r.building} · ${label}`, r.refs[key] ?? [])}>{value}</button>;
+        const delta = f.headcount_variance;
+        return <tr key={r.building}>
+          <td><button className="building-name" onClick={() => go.building(r.building)}><strong>{r.building}</strong></button></td>
+          <td className="r">{cell("Staffing", "headcount_variance", `${f.active_headcount} / ${f.contracted_headcount}`)}</td>
+          <td className={`r ${delta < 0 ? "deficit" : ""}`}>{cell("Staffing variance", "headcount_variance", delta === 0 ? "At contract" : `${Math.abs(delta)} ${delta < 0 ? "below" : "above"}`)}</td>
+          <td className="r">{cell("Fill rate", "fill_rate", r.refs.fill_rate?.length ? pct(f.fill_rate) : "No postings")}</td>
+          <td className="r">{cell("Overtime hours", "overtime_hours", `${Number(f.overtime_hours)} h`)}</td>
+        </tr>;
+      })}</tbody>
+    </table></div>
+  </Card>;
 }
 
 function CalloutHeatmap({ rows, absences, go }: { rows: KpiRow[]; absences: Absence[]; go: Nav }) {
@@ -268,10 +248,7 @@ export function Overview({ run, onOpen, go }: { run: RunInfo | null; onOpen: Ope
             {section === "Workforce" && <>
             <Loadable state={absences} what="call-outs">{(list) => <DailyChart absences={list} onDay={(date) => go.absences({ date })} />}</Loadable>
 
-            <div>
-              <div className="section-head"><h2>Buildings</h2><div className="sub">Open a building for its shifts, people and coverage</div></div>
-              <BuildingCards rows={rows} go={go} />
-            </div>
+            <StaffingTable rows={rows} go={go} onOpen={onOpen} />
 
             <Loadable state={absences} what="call-outs">{(list) => <CalloutHeatmap rows={rows} absences={list} go={go} />}</Loadable>
 

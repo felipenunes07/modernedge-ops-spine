@@ -82,7 +82,7 @@ export default function App() {
       <aside className="side">
         <div className="brand">
           <span className="brand-mark" aria-hidden="true"><i/><i/><i/></span>
-          <div><div className="brand-name">Northgate</div><div className="brand-sub">Building services</div></div>
+          <div><div className="brand-name">Operations</div><div className="brand-sub">Building services</div></div>
         </div>
         <nav className="nav" aria-label="Main">
           {groups.map((g) => (
@@ -115,7 +115,7 @@ export default function App() {
 
       <div style={{ minWidth: 0 }}>
         <header className="workspace-head">
-          <div className="breadcrumb"><span className="desktop-brand">Ops Spine</span><span className="mobile-brand">Northgate</span><i>/</i><strong>{NAV.find(n => n.page === route.page)?.label}</strong></div>
+          <div className="breadcrumb"><span className="desktop-brand">Workspace</span><span className="mobile-brand">Operations</span><i>/</i><strong>{NAV.find(n => n.page === route.page)?.label}</strong></div>
           {route.page !== "ask" && <a className="ask-shortcut" href={href("ask")}><Icon name="spark" size={15}/> Ask the data</a>}
         </header>
         <nav className="topbar-mobile" aria-label="Main">
