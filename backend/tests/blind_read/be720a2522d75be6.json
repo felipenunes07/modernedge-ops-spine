@@ -1,0 +1,21 @@
+{
+ "is_absence_report": true,
+ "not_absence_reason": null,
+ "is_repeat_of_earlier_report": false,
+ "absent_worker_name": "Maria Gonzalez",
+ "absence_type": "SICK",
+ "building_text": null,
+ "shift": "NIGHT",
+ "days": [
+  {
+   "kind": "TOMORROW",
+   "weekday": null,
+   "date": null,
+   "words": "tomorrow"
+  }
+ ],
+ "stated_contact_time": null,
+ "stated_contact_day": null,
+ "english_summary": "Maria, who works nights at the building, is not feeling well and won't be in tomorrow.",
+ "confidence": 0.85
+}

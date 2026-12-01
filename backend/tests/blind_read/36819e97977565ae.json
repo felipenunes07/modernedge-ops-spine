@@ -1,0 +1,21 @@
+{
+ "is_absence_report": true,
+ "not_absence_reason": null,
+ "is_repeat_of_earlier_report": false,
+ "absent_worker_name": "Miguel Gonzalez",
+ "absence_type": "PERSONAL",
+ "building_text": "Halcyon Tower",
+ "shift": null,
+ "days": [
+  {
+   "kind": "TOMORROW",
+   "weekday": null,
+   "date": null,
+   "words": "tomorrow"
+  }
+ ],
+ "stated_contact_time": null,
+ "stated_contact_day": null,
+ "english_summary": "Miguel Gonzalez needs a personal day tomorrow at Halcyon Tower.",
+ "confidence": 0.9
+}

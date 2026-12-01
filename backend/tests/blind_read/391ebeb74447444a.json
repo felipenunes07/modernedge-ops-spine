@@ -1,0 +1,21 @@
+{
+ "is_absence_report": true,
+ "not_absence_reason": null,
+ "is_repeat_of_earlier_report": false,
+ "absent_worker_name": "Miguel R.",
+ "absence_type": "SICK",
+ "building_text": "Bramwell Annex",
+ "shift": "NIGHT",
+ "days": [
+  {
+   "kind": "TODAY",
+   "weekday": null,
+   "date": null,
+   "words": "tonight"
+  }
+ ],
+ "stated_contact_time": null,
+ "stated_contact_day": null,
+ "english_summary": "Miguel R. calling out sick tonight, Bramwell Annex night shift.",
+ "confidence": 0.95
+}

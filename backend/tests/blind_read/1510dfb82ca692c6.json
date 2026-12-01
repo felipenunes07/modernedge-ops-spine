@@ -1,0 +1,21 @@
+{
+ "is_absence_report": true,
+ "not_absence_reason": null,
+ "is_repeat_of_earlier_report": false,
+ "absent_worker_name": "Gloria Ramirez",
+ "absence_type": "SICK",
+ "building_text": "Meridian One",
+ "shift": "NIGHT",
+ "days": [
+  {
+   "kind": "TODAY",
+   "weekday": null,
+   "date": null,
+   "words": "esta noche"
+  }
+ ],
+ "stated_contact_time": null,
+ "stated_contact_day": null,
+ "english_summary": "Gloria Ramirez can't come to work tonight, she has a fever; Meridian One night shift.",
+ "confidence": 0.95
+}

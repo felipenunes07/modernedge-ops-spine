@@ -1,0 +1,21 @@
+{
+ "is_absence_report": true,
+ "not_absence_reason": null,
+ "is_repeat_of_earlier_report": false,
+ "absent_worker_name": "Miguel Gonzalez",
+ "absence_type": "SICK",
+ "building_text": "Halcyon Tower",
+ "shift": "DAY",
+ "days": [
+  {
+   "kind": "TOMORROW",
+   "weekday": null,
+   "date": null,
+   "words": "mañana"
+  }
+ ],
+ "stated_contact_time": null,
+ "stated_contact_day": null,
+ "english_summary": "Hi, this is Miguel Gonzalez, I can't come to work tomorrow, I have a fever. Day shift at Halcyon Tower.",
+ "confidence": 0.95
+}

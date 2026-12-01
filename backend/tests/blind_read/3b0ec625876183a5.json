@@ -1,0 +1,14 @@
+{
+ "is_absence_report": false,
+ "not_absence_reason": "Late arrival: running about 20 minutes late, will be in",
+ "is_repeat_of_earlier_report": false,
+ "absent_worker_name": null,
+ "absence_type": null,
+ "building_text": null,
+ "shift": null,
+ "days": [],
+ "stated_contact_time": null,
+ "stated_contact_day": null,
+ "english_summary": "Terrence Coleman running about 20 minutes late tonight due to bridge traffic; will be in.",
+ "confidence": 0.95
+}

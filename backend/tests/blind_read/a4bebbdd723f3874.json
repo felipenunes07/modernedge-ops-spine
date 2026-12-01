@@ -1,0 +1,21 @@
+{
+ "is_absence_report": true,
+ "not_absence_reason": null,
+ "is_repeat_of_earlier_report": false,
+ "absent_worker_name": "Kevin Harris",
+ "absence_type": "JURY",
+ "building_text": "Bramwell Annex",
+ "shift": null,
+ "days": [
+  {
+   "kind": "WEEKDAY",
+   "weekday": "TUE",
+   "date": null,
+   "words": "Tuesday"
+  }
+ ],
+ "stated_contact_time": null,
+ "stated_contact_day": null,
+ "english_summary": "Kevin Harris has jury duty on Tuesday and will bring paperwork; Bramwell Annex.",
+ "confidence": 0.92
+}

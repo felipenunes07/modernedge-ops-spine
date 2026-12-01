@@ -1,0 +1,14 @@
+{
+ "is_absence_report": false,
+ "not_absence_reason": "Overtime approval, not an absence report",
+ "is_repeat_of_earlier_report": false,
+ "absent_worker_name": null,
+ "absence_type": null,
+ "building_text": "Meridian Plaza",
+ "shift": null,
+ "days": [],
+ "stated_contact_time": null,
+ "stated_contact_day": null,
+ "english_summary": "Overtime approved for tonight at Meridian Plaza, per Paul.",
+ "confidence": 0.95
+}

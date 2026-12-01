@@ -1,0 +1,21 @@
+{
+ "is_absence_report": true,
+ "not_absence_reason": null,
+ "is_repeat_of_earlier_report": false,
+ "absent_worker_name": "Ramon Cruz",
+ "absence_type": "FAMILY_EMERGENCY",
+ "building_text": "Halcyon Tower",
+ "shift": "NIGHT",
+ "days": [
+  {
+   "kind": "TODAY",
+   "weekday": null,
+   "date": null,
+   "words": "esta noche"
+  }
+ ],
+ "stated_contact_time": null,
+ "stated_contact_day": null,
+ "english_summary": "Ramon's son is sick so he can't come in tonight; he works nights at Halcyon Tower.",
+ "confidence": 0.9
+}

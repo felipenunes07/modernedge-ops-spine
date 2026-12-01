@@ -1,0 +1,21 @@
+{
+ "is_absence_report": true,
+ "not_absence_reason": null,
+ "is_repeat_of_earlier_report": false,
+ "absent_worker_name": "Zoran Markovic",
+ "absence_type": "SICK",
+ "building_text": "Meridian Plaza",
+ "shift": "NIGHT",
+ "days": [
+  {
+   "kind": "TOMORROW",
+   "weekday": null,
+   "date": null,
+   "words": "tomorrow"
+  }
+ ],
+ "stated_contact_time": null,
+ "stated_contact_day": null,
+ "english_summary": "Zoran, who works nights at Meridian Plaza, is not feeling well and won't be in tomorrow.",
+ "confidence": 0.93
+}

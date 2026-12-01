@@ -1,0 +1,21 @@
+{
+ "is_absence_report": true,
+ "not_absence_reason": null,
+ "is_repeat_of_earlier_report": false,
+ "absent_worker_name": "Fernando Almonte",
+ "absence_type": "SICK",
+ "building_text": "Corlett",
+ "shift": "DAY",
+ "days": [
+  {
+   "kind": "TODAY",
+   "weekday": null,
+   "date": null,
+   "words": "hoy"
+  }
+ ],
+ "stated_contact_time": null,
+ "stated_contact_day": null,
+ "english_summary": "Hi, this is Fernando Almonte, I can't come to work today, I have a fever. Day shift at Corlett.",
+ "confidence": 0.95
+}
