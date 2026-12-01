@@ -16,7 +16,7 @@ from decimal import Decimal
 import psycopg
 from psycopg.types.json import Jsonb
 
-from .coverage import SHIFT_TIMES
+from .attendance import on_site
 from .kpis import weekdays
 
 SCHEMA = """
@@ -41,7 +41,8 @@ CREATE TABLE IF NOT EXISTS coverage (
   posting_id text PRIMARY KEY, building text, date date, shift text, reason text, status text,
   absent_text text, absent_employee_id text, position text, worker_id text, covering_employee_id text,
   covering_name text, fill_type text, base_rate numeric, burden numeric, overtime_dollars numeric,
-  billable numeric, invoice_ref text, invoiced_amount numeric, on_site_in timestamp, on_site_out timestamp);
+  billable numeric, invoice_ref text, invoiced_amount numeric, on_site_in timestamp, on_site_out timestamp,
+  backup_note text);
 CREATE TABLE IF NOT EXISTS invoice_line (
   ref text PRIMARY KEY, entity text, invoice text, invoice_date date, customer text, service_period text,
   site text, building text, type text, service_date date, description text, amount numeric, posting_ref text);
@@ -52,7 +53,10 @@ CREATE TABLE IF NOT EXISTS ar_item (
   doc_no text, entity text, customer text, doc_type text, doc_date date, due_date date, open_amount numeric,
   days_past_due int, bucket text, PRIMARY KEY (entity, doc_no));
 CREATE TABLE IF NOT EXISTS kpi (building text PRIMARY KEY, figures jsonb, refs jsonb);
-CREATE TABLE IF NOT EXISTS ar_bucket (bucket text PRIMARY KEY, open_amount numeric, position int);
+CREATE TABLE IF NOT EXISTS ar_bucket (bucket text PRIMARY KEY, open_amount numeric, position int, refs jsonb);
+CREATE TABLE IF NOT EXISTS client (
+  name text PRIMARY KEY, contractor text, entity_code text, buildings text[], erp_customers text[]);
+CREATE TABLE IF NOT EXISTS department (code text PRIMARY KEY, building text, entities text[], gl_total numeric);
 CREATE TABLE IF NOT EXISTS exception (
   id serial PRIMARY KEY, source text, record_ref text, issue text, action_taken text, confidence numeric);
 CREATE TABLE IF NOT EXISTS tie (id serial PRIMARY KEY, data jsonb);
@@ -63,10 +67,12 @@ CREATE TABLE IF NOT EXISTS review_action (
   id serial PRIMARY KEY, at timestamptz DEFAULT now(), source text, source_ref text, date date,
   action text, code text, note text, submission_id text, result text);
 CREATE TABLE IF NOT EXISTS audit_log (id serial PRIMARY KEY, at timestamptz DEFAULT now(), data jsonb);
+ALTER TABLE coverage ADD COLUMN IF NOT EXISTS backup_note text;
+ALTER TABLE ar_bucket ADD COLUMN IF NOT EXISTS refs jsonb;
 CREATE INDEX IF NOT EXISTS shift_roster_idx ON shift_roster (building, date, shift);
 """
 
-DERIVED = ["source_record", "building", "employee", "absence", "coverage", "invoice_line", "gl_line", "ar_item",
+DERIVED = ["source_record", "building", "client", "department", "employee", "absence", "coverage", "invoice_line", "gl_line", "ar_item",
            "kpi", "ar_bucket", "exception", "tie", "shift_roster"]
 
 
@@ -121,6 +127,11 @@ class Store:
                 e.payroll_id, e.payroll_status, sorted(e.worker_ids),
                 Jsonb(_j([{"effective": c.effective if c.effective != date.min else None, "building": c.building,
                            "source": c.source} for c in e.home_changes]))])
+        for cl in r.clients.values():
+            cur.execute("INSERT INTO client VALUES (%s,%s,%s,%s,%s)", [
+                cl.name, cl.contractor, cl.entity_code, cl.buildings, sorted(f"{e}/{n}" for e, n in cl.customers)])
+        for d in r.departments.values():
+            cur.execute("INSERT INTO department VALUES (%s,%s,%s,%s)", [d.code, d.building, sorted(d.entities), d.gl_total])
         dept_building = {b.department: b.name for b in r.buildings.values() if b.department}
         names = list(r.buildings)
         from .names import match_building
@@ -146,20 +157,23 @@ class Store:
                 s.submission_id or None, s.final_status or None, s.reason, ev.confidence, ev.received_at,
                 ev.message.received_basis, ev.message.text, ev.extraction.english_summary if ev.extraction else None,
                 Jsonb(ev.notes), Jsonb([[m.source, m.ref] for m in ev.duplicates]), ev.corroborating_posting])
+        notes_dir = r.settings.output_dir / "backup_notes"
         for c in r.coverage:
-            cur.execute("INSERT INTO coverage VALUES (%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s)", [
+            note = notes_dir / f"{c.id}.txt"
+            cur.execute("INSERT INTO coverage VALUES (%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s)", [
                 c.id, c.building, c.date, c.shift, c.reason, c.status, c.absent_text,
                 c.absent.id if c.absent else None, c.absent.hr.job_class if c.absent else None, c.worker_id,
                 c.covering.id if c.covering else None, c.covering.name if c.covering else None, c.fill_type,
                 c.base_rate, c.burden, c.overtime_dollars, c.billable,
                 c.invoice_line.ref if c.invoice_line else None, c.invoice_line.amount if c.invoice_line else None,
-                c.on_site[0], c.on_site[1]])
+                c.on_site[0], c.on_site[1], note.read_text(encoding="utf-8") if note.exists() else None])
         for it in r.ar_items:
             cur.execute("INSERT INTO ar_item VALUES (%s,%s,%s,%s,%s,%s,%s,%s,%s) ON CONFLICT DO NOTHING", [
                 it.doc.doc_no, it.doc.entity, it.doc.customer, it.doc.doc_type, it.doc.doc_date, it.doc.due_date,
                 it.open_amount, it.days, it.bucket])
         for i, (b, amt) in enumerate(r.ar_totals.items()):
-            cur.execute("INSERT INTO ar_bucket VALUES (%s,%s,%s)", [b, amt, i])
+            refs = [{"source": "ar_document", "ref": f"{it.doc.entity}/{it.doc.doc_no}"} for it in r.ar_items if it.bucket == b]
+            cur.execute("INSERT INTO ar_bucket VALUES (%s,%s,%s,%s)", [b, amt, i, Jsonb(refs)])
         for name, k in r.kpis.items():
             cur.execute("INSERT INTO kpi VALUES (%s,%s,%s)", [name, Jsonb(k.row()), Jsonb(kpi_refs(k))])
         cur.executemany("INSERT INTO exception (source, record_ref, issue, action_taken, confidence) "
@@ -227,6 +241,26 @@ def source_records(r):
         t = b.terms
         yield "contract", b.name, {**{k: v for k, v in asdict(t).items()},
                                    "posts_on_period_end": t.posts_on(snap.period_end)}
+    for row in getattr(r, "budget", []):
+        yield "labor_budget", row.ref, asdict(row)
+    for name, paf in getattr(r, "pafs", []):
+        yield "paf", name, paf.model_dump()
+    for code, site in getattr(r, "ta_site_codes", {}).items():
+        yield "ta_site_code", code, {"site_code": code, "site_name": site}
+    if r.snapshot:
+        for e in r.snapshot.entities:
+            yield "finance_entity", e["entity_code"], e
+        for c in r.snapshot.customers:
+            yield "finance_customer", f"{c['entity_code']}/{c['customer_no']}", c
+        for f in r.snapshot.finance_sites:
+            yield "finance_site", f["site_name"], f
+        for d in r.snapshot.dispatch_sites:
+            yield "dispatch_site", d["site_id"], d
+        for c in r.snapshot.payroll_codes:
+            yield "payroll_code", c["code"], c
+    from .contracts import pdf_text
+    for path in sorted((snap.data_dir / "contracts").glob("*.pdf")):
+        yield "contract_document", path.name, {"file": path.name, "text": pdf_text(path)}
     for row in r.exceptions.rows:
         yield "exception", f"{row.source}|{row.record_ref}|{row.issue}"[:400], asdict(row)
 
@@ -247,14 +281,11 @@ def shift_roster(r):
             cov_by_key.setdefault((c.building, c.date, "DAY" if c.shift == "D" else "NIGHT"), []).append(c)
 
     def attendance(emp_id, b, d, shift):
-        start_t, end_t = SHIFT_TIMES["D" if shift == "DAY" else "N"]
-        start = datetime.combine(d, start_t)
-        end = datetime.combine(d + timedelta(days=1 if shift == "NIGHT" else 0), end_t)
-        window = [p for p in punches_by_emp.get(emp_id, [])
-                  if start - timedelta(hours=3) <= p.at <= end + timedelta(hours=4) and p.site_text in b.ta_sites]
-        ins = sorted((p for p in window if p.kind == "IN"), key=lambda p: p.at)
-        outs = sorted((p for p in window if p.kind == "OUT" and (not ins or p.at > ins[0].at)), key=lambda p: p.at)
-        return (ins[0] if ins else None), (outs[-1] if outs else None)
+        return on_site(punches_by_emp.get(emp_id, []), b.ta_sites, d, shift)
+
+    unrostered: dict[tuple, list] = {}
+    for e, bname, d, shift, p, why in r.unrostered:
+        unrostered.setdefault((bname, d, shift), []).append((e, p, why))
 
     for b in r.buildings.values():
         for d in weekdays(s.period_start, s.period_end):
@@ -287,6 +318,13 @@ def shift_roster(r):
                     yield (b.name, d, shift, contracted, e.id, e.name, "assigned", status,
                            pin.at if pin else None, pout.at if pout else None, None,
                            None if pin else "no clock-in and no call-out on record", None, refs)
+                for e, p, why in unrostered.get((b.name, d, shift), []):
+                    _, pout = attendance(e.id, b, d, shift)
+                    yield (b.name, d, shift, contracted, e.id, e.name, "not rostered", "unexpected punch", p.at,
+                           pout.at if pout else None, None,
+                           "punched in, but not employed on this date" if "not employed" in why
+                           else "punched in without being scheduled or covering",
+                           None, [{"source": "employee", "ref": e.id}, {"source": "punch", "ref": p.ref}])
                 for c in cov_by_key.get((b.name, d, shift), []):
                     refs = [{"source": "dispatch_posting", "ref": c.id}]
                     if c.filled and c.covering:

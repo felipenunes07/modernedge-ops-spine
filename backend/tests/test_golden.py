@@ -150,3 +150,37 @@ def test_a_dataset_with_different_location_codes_gives_the_same_kpis(tmp_path, r
     s = Settings(data_dir=data, output_dir=tmp_path / "out", period="2026-10", payroll_mode="dry-run")
     variant = process(s, ApiSnapshot.load(SNAP), RenamedReader(), FakePayroll([]))
     assert {n: k.row() for n, k in variant.kpis.items()} == {n: k.row() for n, k in result.kpis.items()}
+
+
+def exception_issues(res):
+    return [(e.source, e.record_ref, e.issue) for e in res.exceptions.rows]
+
+
+def test_punches_by_someone_not_employed_that_day_are_flagged(result):
+    hits = [x for x in exception_issues(result) if "E10010" in x[2] and "not employed" in x[2]]
+    assert sorted(h[2][-10:] for h in hits) == ["2026-10-12", "2026-10-13"], hits
+    assert not [x for x in exception_issues(result) if "without being scheduled" in x[2]]
+
+
+def test_invoiced_customer_missing_from_the_customer_master_is_flagged(result):
+    assert [x for x in exception_issues(result) if x[1].startswith("NFS/2207") and "customer master" in x[2]]
+
+
+def test_a_dispatch_callout_with_no_callout_record_is_flagged(result):
+    from app.callouts import unreported_callouts
+    events = [e for e in result.events if not (e.employee and e.employee.id == "E10020")]
+    missing = unreported_callouts(result.coverage, events)
+    assert [(c.id, c.absent.id) for c in missing] == [("P-1009-009", "E10020")]
+    assert unreported_callouts(result.coverage, result.events) == []
+
+
+def test_a_caller_reporting_for_someone_else_does_not_become_the_absentee(result):
+    from datetime import datetime
+
+    from app.callouts import Message, PostingIndex, interpret
+    from tests.golden.extractions import absent, day
+    msg = Message("reception_log", "999", "Phone", datetime(2026, 10, 21, 9, 0), datetime(2026, 10, 21, 9, 0),
+                  "call logged", "Maria Gonzalez", "Calling for Jose Hernandez, he is sick today")
+    x = absent("Jose Hernandez", "SICK", "Meridian One", "DAY", [day("TODAY")])
+    ev = interpret(msg, x, result.employees, result.buildings, PostingIndex([], {}, result.employees), 0.8)
+    assert ev.employee.id == "E10013"

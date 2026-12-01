@@ -1,5 +1,5 @@
 import { useEffect, useState } from "react";
-import { api, KpiFigures, KpiRow, money, pct, Ref, RunInfo } from "./api";
+import { api, ArBucket, Client, KpiFigures, KpiRow, money, pct, Ref, RunInfo } from "./api";
 
 type Col = { key: keyof KpiFigures; label: string; fmt: (v: string | number) => string; refKey?: keyof KpiFigures; hint: string };
 
@@ -21,11 +21,12 @@ const COLS: Col[] = [
 
 export function KpiPanel({ run, onOpen }: { run: RunInfo | null; onOpen: (title: string, refs: Ref[]) => void }) {
   const [rows, setRows] = useState<KpiRow[]>([]);
-  const [ar, setAr] = useState<{ bucket: string; open_amount: number }[]>([]);
+  const [ar, setAr] = useState<ArBucket[]>([]);
+  const [clients, setClients] = useState<Client[]>([]);
   const [error, setError] = useState<string | null>(null);
 
   useEffect(() => {
-    api.kpis().then((d) => { setRows(d.buildings); setAr(d.ar_aging); }, (e) => setError(String(e)));
+    api.kpis().then((d) => { setRows(d.buildings); setAr(d.ar_aging); setClients(d.clients); }, (e) => setError(String(e)));
   }, []);
 
   if (error) return <p className="bad">{error}</p>;
@@ -80,11 +81,11 @@ export function KpiPanel({ run, onOpen }: { run: RunInfo | null; onOpen: (title:
               {ar.map((b) => (
                 <tr key={b.bucket}>
                   <th>{b.bucket === "current" ? "Current" : b.bucket === "over_90" ? "Over 90 days" : `${b.bucket.replace("_", " to ")} days`}</th>
-                  <td className="num">{money(b.open_amount)}</td>
+                  <td className="num"><button className="figure" onClick={() => onOpen(`AR ${b.bucket}: ${money(b.open_amount)}`, b.refs ?? [])}>{money(b.open_amount)}</button></td>
                   <td className="bar-cell"><div className="bar" style={{ width: `${arTotal ? Math.max(0, (b.open_amount / arTotal) * 100) : 0}%` }} /></td>
                 </tr>
               ))}
-              <tr className="total"><th>Total open</th><td className="num">{money(arTotal)}</td><td /></tr>
+              <tr className="total"><th>Total open</th><td className="num"><button className="figure" onClick={() => onOpen(`AR total open: ${money(arTotal)}`, ar.flatMap((b) => b.refs ?? []))}>{money(arTotal)}</button></td><td /></tr>
             </tbody>
           </table>
         </section>
@@ -101,6 +102,7 @@ export function KpiPanel({ run, onOpen }: { run: RunInfo | null; onOpen: (title:
                   </th>
                   <td className="num small">{t.left_label}<br />{money(t.left)}</td>
                   <td className="num small">{t.right_label}<br />{money(t.right)}</td>
+                  <td><button className="link" onClick={() => onOpen(`${t.check}, ${t.scope}`, t.refs ?? [])}>sources</button></td>
                   <td className={t.ok ? "good" : t.exact ? "bad" : "warn-text"}>{t.exact ? (t.ok ? "ties exactly" : `off by ${money(t.diff)}`) : `${Number(t.right) ? ((Number(t.diff) / Number(t.right)) * 100).toFixed(1) : "?"}% vs estimate${t.ok ? "" : ", investigate"}`}</td>
                 </tr>
               ))}
@@ -108,6 +110,21 @@ export function KpiPanel({ run, onOpen }: { run: RunInfo | null; onOpen: (title:
           </table>
         </section>
       </div>
+
+      <section className="card">
+        <div className="card-head"><h2>Clients</h2><span className="muted">Agreement, contracting legal entity and the ERP customer records it is invoiced as</span></div>
+        <table className="grid">
+          <thead><tr><th>Client</th><th>Contracting entity</th><th>Buildings</th><th>Invoiced as</th></tr></thead>
+          <tbody>{clients.map((c) => (
+            <tr key={c.name}>
+              <th>{c.name}</th>
+              <td>{c.contractor} <span className="muted small">{c.entity_code ?? "not an ERP entity"}</span></td>
+              <td>{c.buildings.join(", ")}</td>
+              <td><code>{c.erp_customers.join(", ")}</code></td>
+            </tr>
+          ))}</tbody>
+        </table>
+      </section>
     </div>
   );
 }

@@ -4,6 +4,7 @@ from dataclasses import dataclass, field
 from datetime import date, datetime, time, timedelta
 from decimal import ROUND_HALF_UP, Decimal
 
+from .attendance import SHIFT_TIMES, on_site
 from .contracts import WageSchedule
 from .exceptions import ExceptionLog
 from .finance_reports import InvoiceLine
@@ -14,7 +15,6 @@ from .sources import Punch
 HOURS = Decimal("8")
 OT_MULTIPLIER = Decimal("1.5")
 CENT = Decimal("0.01")
-SHIFT_TIMES = {"D": (time(7, 0), time(15, 0)), "N": (time(16, 0), time(0, 0))}
 
 
 def cents(x: Decimal) -> Decimal:
@@ -140,17 +140,10 @@ def attach_punches(cov: list[Coverage], punches: list[Punch], badges: dict[str, 
     for c in cov:
         if not (c.covering and c.filled and c.building):
             continue
-        start_t, end_t = SHIFT_TIMES[c.shift]
-        start = datetime.combine(c.date, start_t)
-        end = datetime.combine(c.date + timedelta(days=1 if c.shift == "N" else 0), end_t)
-        window = [p for p in by_emp.get(c.covering.id, [])
-                  if start - timedelta(hours=3) <= p.at <= end + timedelta(hours=4)
-                  and p.site_text in buildings[c.building].ta_sites]
-        ins = sorted((p for p in window if p.kind == "IN"), key=lambda p: p.at)
-        # an OUT before the first IN is the end of the employee's own earlier shift, not this one
-        outs = sorted((p for p in window if p.kind == "OUT" and (not ins or p.at > ins[0].at)), key=lambda p: p.at)
-        c.on_site = (ins[0].at if ins else None, outs[-1].at if outs else None)
-        c.punch_refs = [p.ref for p in (ins[:1] + outs[-1:])]
+        pin, pout = on_site(by_emp.get(c.covering.id, []), buildings[c.building].ta_sites, c.date,
+                            "DAY" if c.shift == "D" else "NIGHT")
+        c.on_site = (pin.at if pin else None, pout.at if pout else None)
+        c.punch_refs = [p.ref for p in (pin, pout) if p]
 
 
 def match_invoices(cov: list[Coverage], lines: list[InvoiceLine], buildings: dict[str, Building],
@@ -218,7 +211,7 @@ def fmt_t(t: datetime | None) -> str:
 
 
 def backup_note(c: Coverage, b: Building) -> str:
-    start_t, end_t = SHIFT_TIMES[c.shift]
+    start_t, end_t = SHIFT_TIMES["DAY" if c.shift == "D" else "NIGHT"]
     position = c.absent.hr.job_class if c.absent else "Not recorded"
     if b.terms.backup_template == "A":
         lines = [

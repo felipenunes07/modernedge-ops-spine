@@ -1,12 +1,13 @@
 import { useEffect, useState } from "react";
 import { Absence, api, ExceptionRow, Ref, RunInfo } from "./api";
+import { Billing } from "./Billing";
 import { BuildingView } from "./BuildingView";
 import { Chat } from "./Chat";
 import { KpiPanel } from "./KpiPanel";
 import { ReviewQueue } from "./ReviewQueue";
 import { SourcePanel } from "./SourcePanel";
 
-type Tab = "kpis" | "building" | "payroll" | "review" | "chat" | "exceptions";
+type Tab = "kpis" | "building" | "payroll" | "billing" | "review" | "chat" | "exceptions";
 
 function Payroll({ onOpen }: { onOpen: (t: string, r: Ref[]) => void }) {
   const [rows, setRows] = useState<Absence[]>([]);
@@ -64,7 +65,7 @@ export default function App() {
   useEffect(() => { api.run().then(setRun, (e) => setError(String(e))); }, []);
 
   const tabs: [Tab, string][] = [
-    ["kpis", "KPIs"], ["building", "Building view"], ["payroll", "Payroll"],
+    ["kpis", "KPIs"], ["building", "Building view"], ["payroll", "Payroll"], ["billing", "Billing"],
     ["review", `Review queue${run ? ` (${run.summary.held})` : ""}`], ["chat", "Ask"], ["exceptions", "Exceptions"],
   ];
 
@@ -93,6 +94,7 @@ export default function App() {
         {tab === "kpis" && <KpiPanel run={run} onOpen={open} />}
         {tab === "building" && <BuildingView onOpen={open} />}
         {tab === "payroll" && <Payroll onOpen={open} />}
+        {tab === "billing" && <Billing onOpen={open} />}
         {tab === "review" && <ReviewQueue onOpen={open} />}
         {tab === "chat" && <Chat onOpen={open} />}
         {tab === "exceptions" && <Exceptions />}

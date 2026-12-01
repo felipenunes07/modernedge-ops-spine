@@ -76,6 +76,7 @@ tr.total th, tr.total td { font-weight: 700; border-bottom: none; }
 .status { font-size: 12px; padding: 1px 8px; border-radius: 999px; background: var(--accent-soft); white-space: nowrap; }
 .s-present { background: var(--good-soft); color: var(--good); }
 .s-absent { background: var(--bad-soft); color: var(--bad); }
+.s-unexpected-punch { background: var(--bad-soft); color: var(--bad); }
 .s-no-punch, .s-expired { background: var(--warn-soft); color: var(--warn); }
 .s-replacement, .s-overtime { background: var(--accent-soft); color: var(--accent); }
 .panel { position: fixed; top: 0; right: 0; bottom: 0; width: min(560px, 100vw); background: var(--card); border-left: 1px solid var(--line); box-shadow: -8px 0 24px rgba(0,0,0,.12); padding: 18px; overflow-y: auto; z-index: 10; }
@@ -95,3 +96,4 @@ blockquote { margin: 8px 0; padding: 8px 12px; border-left: 3px solid var(--line
 .ask { display: flex; gap: 8px; position: sticky; bottom: 12px; }
 .ask input { flex: 1; padding: 10px 12px; }
 @media (max-width: 640px) { .two { grid-template-columns: 1fr; } .app { padding: 12px 12px 60px; } }
+table.grid code { white-space: nowrap; }

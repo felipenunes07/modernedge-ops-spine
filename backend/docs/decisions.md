@@ -19,6 +19,9 @@ These hold for any dataset with this structure. Each names the conflict or ambig
 - **Unknown hire date.** Eligibility for paid leave cannot be checked, so that employee's absences are held.
 - **Duplicates.** One absence per employee per date, whichever channel and however many reports. The earliest report is kept, because notice runs from the first time the employer heard. A confirmation call that names no day is merged into that employee's earlier report.
 - **Not absences.** Running late, payroll questions and building chatter are excluded and listed. Planned vacation is not a call-out.
+- **Jury duty before the summons is shown.** 14.6 pays jury service "on presentation of the summons"; callers say the paperwork will follow. The coding guide's JRY row has no summons condition and payroll is the system of record for the code, so JRY is written and the note says the summons is to be presented. Holding every jury absence until paperwork arrives would leave paid absences out of payroll.
+- **Someone calling for another person.** The absent worker is who the message is about. On the reception log the caller column can complete a partial name only when it is the same person; a caller reporting for someone else never becomes the absentee, and the note records who called.
+- **Call-outs nobody logged.** A dispatch CALLOUT posting with no matching call-out in the log or chat is an absence with no reason and no notice time, so nothing can be coded. It is listed in exceptions for a person to follow up, never written with a guessed code.
 - **Multi-day messages** ("out tonight and Friday") are one absence per missed shift.
 
 ### Payroll codes (Article 14 and the coding guide)
@@ -35,6 +38,16 @@ These hold for any dataset with this structure. Each names the conflict or ambig
 - Payroll has no idempotency key and accepts duplicates, and a 503 can still create the submission (observed on the running service). Every submission carries a key in its note. After any non-202 response the writer looks the employee and date up before posting again. A final reconciliation leaves exactly one live submission per absence and voids any other submission of ours. A re-run finds its earlier submissions and writes nothing new; a corrected code voids the old one and writes the new one.
 - `final_status` is read back from payroll after processing, not assumed.
 - `PAYROLL_MODE=dry-run` writes nothing and records what it would have written.
+
+### Output formats the README leaves open
+- **`source_ref` for the reception log** is the spreadsheet row number as Excel shows it (the header is row 1, the first call row 2), so a reader can open the file and go to that row.
+- **`source_ref` for the chat** is the message timestamp normalised to `YYYY-MM-DD HH:MM:SS` (the export writes `[MM/DD/YY, H:MM:SS AM]`, which sorts and parses badly).
+- **`code` on a held row** is the code the rules would give, so the reviewer starts from it; `decision`, `submission_id` and `final_status` show it was not written.
+
+### Attendance and entities
+- **Punches nobody was rostered for** (after termination, before hire, at a building that is neither home nor a covered posting) are listed in exceptions and shown in the building view as "unexpected punch". They do not change scheduled shifts, which the KPI definition bases on employment and home building.
+- **Clients** are one record each: the agreement's client, the legal entity that signed it (matched to the ERP's entities), and every ERP customer record it is invoiced as. An invoiced customer missing from the customer master, inactive, billed by a different entity, or a client with a second customer record never invoiced, is listed.
+- **Departments** are one record each: ledger code, building, the entities whose GL carries it, and its GL total.
 
 ### Coverage, billing and finance
 - **Assignment.** The covering worker is the last `ASSIGNED` not followed by `UNASSIGNED`. A `FILLED` posting with nobody assigned is flagged.

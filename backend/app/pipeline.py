@@ -15,6 +15,7 @@ from pathlib import Path
 
 from . import callouts as co
 from .clients import ApiError, DispatchClient, FinanceClient, PayrollClient
+from .attendance import unrostered_punches
 from .config import Settings
 from .contracts import load_contracts
 from .coverage import attach_punches, backup_note, build_coverage, match_invoices
@@ -27,7 +28,7 @@ from .kpis import BUCKETS, KPI_COLUMNS, ar_aging, compute_kpis
 from .llm import Llm, LlmUnavailable
 from .names import match_building
 from .payroll_writer import Audit, PayrollWriter, Submission, event_key
-from .resolve import build_employees, match_badges, match_payroll, match_workers, resolve_buildings
+from .resolve import build_employees, resolve_clients, resolve_departments, match_badges, match_payroll, match_workers, resolve_buildings
 from .sources import read_callout_log, read_chat, read_labor_budget, read_punches, read_roster
 from .ties import tie_outs
 
@@ -74,7 +75,8 @@ def collect(s: Settings, payroll: PayrollClient) -> ApiSnapshot:
         try:
             reports[f"INV_REG/{ent}/{next_period(s.period)}"] = finance.report("INV_REG", ent, next_period(s.period))
         except ApiError as e:
-            errors.append(f"INV_REG/{ent}/{next_period(s.period)}: {e}")
+            if "no data for period" not in str(e).lower():
+                errors.append(f"INV_REG/{ent}/{next_period(s.period)}: {e}")
     return ApiSnapshot(
         period=s.period,
         payroll_employees=payroll.employees(),
@@ -111,6 +113,12 @@ class RunResult:
     messages: list = field(default_factory=list)
     snapshot: ApiSnapshot | None = None
     terms: list = field(default_factory=list)
+    unrostered: list = field(default_factory=list)
+    clients: dict = field(default_factory=dict)
+    departments: dict = field(default_factory=dict)
+    pafs: list = field(default_factory=list)
+    budget: list = field(default_factory=list)
+    ta_site_codes: dict = field(default_factory=dict)
 
 
 def derive_period(punches) -> str:
@@ -197,7 +205,8 @@ def process(s: Settings, snap: ApiSnapshot, reader, payroll, store=None) -> RunR
     badges = match_badges(emps, punches, xlog)
     site_building = {sid: b.name for b in buildings.values() for sid in b.dispatch_site_ids}
     check_budget(budget, emps, buildings, wages, xlog)
-    check_clients(buildings, invoice_lines, xlog)
+    clients = resolve_clients(buildings, snap.entities, snap.customers, invoice_lines + later_lines, xlog)
+    departments = resolve_departments(buildings, gl_lines, roster)
 
     # ---------------------------------------------------------------- call-outs
     postings_idx = co.PostingIndex(snap.postings, site_building, emps)
@@ -262,11 +271,22 @@ def process(s: Settings, snap: ApiSnapshot, reader, payroll, store=None) -> RunR
     cov = build_coverage(snap.postings, site_building, buildings, workers, emps, wages, (start, end), xlog)
     attach_punches(cov, punches, badges, buildings)
     match_invoices(cov, invoice_lines + later_lines, buildings, s.period, xlog)
+    for c in co.unreported_callouts(cov, events):
+        xlog.add("dispatch/postings", c.id,
+                 f"dispatch shows a call-out for {c.absent.id} {c.absent.name} on {c.date} with no call-out in the "
+                 "reception log or the chat", "absence not in payroll; a person must confirm the reason and code it",
+                 0.0)
+    unrostered = unrostered_punches(punches, badges, buildings, cov, (start, end))
+    for e, b, d, shift, p, why in unrostered:
+        xlog.add("time_attendance", p.ref, why,
+                 "shown in the building view; not counted as scheduled or covering", 0.5)
     kpis = compute_kpis(buildings, emps, events, cov, invoice_lines, gl_lines, s.period, start, end, xlog)
     ar_totals, ar_items = ar_aging(ar_docs, end, xlog)
 
     res = RunResult(s, buildings, emps, events, subs, cov, kpis, ar_totals, ar_items, invoice_lines, gl_lines,
                     punches, badges, xlog, wages=wages, messages=messages, snapshot=snap, terms=terms)
+    res.unrostered = unrostered
+    res.clients, res.departments, res.pafs, res.budget, res.ta_site_codes = clients, departments, pafs, budget, ta_codes
     res.ties = tie_outs(res)
     write_outputs(res)
     if store:
@@ -300,22 +320,6 @@ def check_budget(budget, emps, buildings, wages, xlog) -> None:
         xlog.add("labor_budget", f"rows {', '.join(stale)}",
                  f"{len(stale)} of {len(budget)} budget rates differ from the {wages.source} rates for the period "
                  "(the budget carries the prior year's rates)", "wage schedule used for all costing", 0.95)
-
-
-def check_clients(buildings, invoice_lines, xlog) -> None:
-    """Agreement client names vs the ERP customer on the building's invoices."""
-    names = list(buildings)
-    seen = set()
-    for l in invoice_lines:
-        b = match_building(l.site, names)[0]
-        if not b or (b, l.customer, l.entity) in seen:
-            continue
-        seen.add((b, l.customer, l.entity))
-        client = buildings[b].client
-        if l.customer.lower() != client.lower():
-            xlog.add(f"{l.entity}/INV_REG", f"{l.customer_no} {l.customer}",
-                     f"ERP customer name differs from agreement client '{client}' for {b}",
-                     "treated as the same client (matched by building)", 0.85)
 
 
 def write_outputs(r: RunResult) -> None:

@@ -98,7 +98,7 @@ def code_absences(e: Entitlement, requests: list[AbsenceRequest]) -> list[CodedA
                 bereavement_used += 1
                 c = CodedAbsence(r.ref, r.date, "BRV", "14.5: bereavement")
         elif r.kind == "JURY":
-            c = CodedAbsence(r.ref, r.date, "JRY", "14.6: jury duty, no notice requirement")
+            c = CodedAbsence(r.ref, r.date, "JRY", "14.6: jury duty, no notice requirement; paid on presentation of the summons")
         elif r.kind == "FAMILY_EMERGENCY":
             c = CodedAbsence(r.ref, r.date, "FEM", "14.7: family emergency, unpaid")
         elif r.kind == "PERSONAL":

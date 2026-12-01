@@ -45,7 +45,8 @@ def run_info():
 def kpis():
     rows = q("SELECT k.building, k.figures, k.refs, b.client, b.pricing FROM kpi k JOIN building b ON b.name = k.building "
              "ORDER BY k.building")
-    return {"buildings": rows, "ar_aging": q("SELECT bucket, open_amount FROM ar_bucket ORDER BY position")}
+    return {"buildings": rows, "ar_aging": q("SELECT bucket, open_amount, refs FROM ar_bucket ORDER BY position"),
+            "clients": q("SELECT * FROM client ORDER BY name"), "departments": q("SELECT * FROM department ORDER BY code")}
 
 
 @app.get("/api/buildings")

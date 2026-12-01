@@ -9,6 +9,7 @@ const STATUS_LABEL: Record<string, string> = {
   overtime: "Covering (OT)",
   expired: "Unfilled",
   open: "Open",
+  "unexpected punch": "Unexpected punch",
 };
 
 export function BuildingView({ onOpen }: { onOpen: (title: string, refs: Ref[]) => void }) {

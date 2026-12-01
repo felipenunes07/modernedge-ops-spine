@@ -203,6 +203,91 @@ def resolve_buildings(terms: list[BuildingTerms], roster: list[RosterRow], budge
     return buildings
 
 
+ORG_WORDS = {"MGMT": "MANAGEMENT", "MGT": "MANAGEMENT", "ASSOC": "ASSOCIATES", "PTNRS": "PARTNERS", "PROP": "PROPERTIES"}
+ORG_NOISE = {"LLC", "INC", "CO", "CORP", "LTD", "THE", "COMPANY"}
+
+
+def org_tokens(name: str) -> frozenset[str]:
+    words = re.findall(r"[A-Z0-9]+", name.upper())
+    return frozenset(ORG_WORDS.get(w, w) for w in words if w not in ORG_NOISE)
+
+
+@dataclass
+class Client:
+    name: str  # as in the agreement
+    contractor: str  # the legal entity that signed it
+    entity_code: str | None
+    buildings: list[str] = field(default_factory=list)
+    customers: set[tuple[str, str]] = field(default_factory=set)  # (entity, customer_no) it is invoiced as
+
+
+@dataclass
+class Department:
+    code: str
+    building: str | None
+    entities: set[str] = field(default_factory=set)
+    gl_total: object = 0
+
+
+def resolve_clients(buildings: dict[str, "Building"], entities: list[dict], customers: list[dict],
+                    invoice_lines: list, log: ExceptionLog) -> dict[str, Client]:
+    """One record per client: agreement, contracting legal entity, and the ERP customer records it is billed as."""
+    ent_by_tokens = {org_tokens(e["name"]): e["entity_code"] for e in entities}
+    master = {(c["entity_code"], str(c["customer_no"])): c for c in customers}
+    clients: dict[str, Client] = {}
+    for b in buildings.values():
+        cl = clients.get(b.client)
+        if cl is None:
+            code = ent_by_tokens.get(org_tokens(b.contractor))
+            cl = clients[b.client] = Client(b.client, b.contractor, code)
+            if code is None:
+                log.add(b.terms.source, b.client, f"contracting party '{b.contractor}' is not a legal entity in the ERP",
+                        "client kept; entity unknown", 0.5)
+        cl.buildings.append(b.name)
+    names = list(buildings)
+    for l in invoice_lines:
+        bname = match_building(l.site, names)[0]
+        if not bname:
+            continue
+        cl = clients[buildings[bname].client]
+        key = (l.entity, l.customer_no)
+        if key in cl.customers:
+            continue
+        cl.customers.add(key)
+        ref = f"{l.entity}/{l.customer_no}"
+        if key not in master:
+            log.add(f"{l.entity}/INV_REG", ref, f"invoiced customer '{l.customer}' ({cl.name}) is not in the {l.entity} "
+                    "customer master", "invoices kept and attributed to the client by building", 0.8)
+        elif master[key].get("status") != "ACTIVE":
+            log.add(f"{l.entity}/INV_REG", ref, f"invoiced customer '{l.customer}' is {master[key].get('status')} in "
+                    "the customer master", "invoices kept", 0.7)
+        if cl.entity_code and l.entity != cl.entity_code:
+            log.add(f"{l.entity}/INV_REG", ref, f"{cl.name} is invoiced by {l.entity}, but its agreement is with "
+                    f"{cl.contractor}", "invoices kept", 0.6)
+    for key, c in master.items():
+        for cl in clients.values():
+            if org_tokens(c["customer_name"]) == org_tokens(cl.name) and key not in cl.customers:
+                billed = ", ".join(f"{e}/{n}" for e, n in sorted(cl.customers)) or "nothing this period"
+                log.add("finance/customers", f"{key[0]}/{key[1]}",
+                        f"customer master lists {cl.name} as {key[0]}/{key[1]} ({c.get('status')}), but it is "
+                        f"invoiced as {billed}", "two customer records for one client; review", 0.6)
+    return clients
+
+
+def resolve_departments(buildings: dict[str, "Building"], gl_lines: list, roster: list) -> dict[str, Department]:
+    depts: dict[str, Department] = {}
+    for b in buildings.values():
+        if b.department:
+            depts.setdefault(b.department, Department(b.department, b.name))
+    for r in roster:
+        depts.setdefault(r.department, Department(r.department, None))
+    for g in gl_lines:
+        d = depts.setdefault(g.dept, Department(g.dept, None))
+        d.entities.add(g.entity)
+        d.gl_total += g.amount
+    return depts
+
+
 def build_employees(roster: list[RosterRow], buildings: dict[str, Building],
                     pafs: list[tuple[str, PafExtraction]], period_start: date, period_end: date,
                     log: ExceptionLog) -> dict[str, Employee]:

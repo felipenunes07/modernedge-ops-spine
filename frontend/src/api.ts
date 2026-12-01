@@ -37,6 +37,30 @@ export type Tie = {
   diff: string;
   exact: boolean;
   ok: boolean;
+  refs: Ref[];
+};
+
+export type ArBucket = { bucket: string; open_amount: number; refs: Ref[] };
+export type Client = { name: string; contractor: string; entity_code: string | null; buildings: string[]; erp_customers: string[] };
+
+export type Coverage = {
+  posting_id: string;
+  building: string;
+  date: string;
+  shift: string;
+  reason: string;
+  status: string;
+  position: string | null;
+  covering_name: string | null;
+  fill_type: string | null;
+  base_rate: number | null;
+  burden: number | null;
+  billable: number | null;
+  invoice_ref: string | null;
+  invoiced_amount: number | null;
+  on_site_in: string | null;
+  on_site_out: string | null;
+  backup_note: string | null;
 };
 
 export type RunInfo = {
@@ -104,7 +128,8 @@ async function req<T>(path: string, init?: RequestInit): Promise<T> {
 
 export const api = {
   run: () => req<RunInfo>("/api/run"),
-  kpis: () => req<{ buildings: KpiRow[]; ar_aging: { bucket: string; open_amount: number }[] }>("/api/kpis"),
+  kpis: () => req<{ buildings: KpiRow[]; ar_aging: ArBucket[]; clients: Client[] }>("/api/kpis"),
+  coverage: () => req<Coverage[]>("/api/coverage"),
   buildings: () => req<{ name: string; client: string; pricing: string; day_posts: number; night_posts: number }[]>("/api/buildings"),
   days: (b: string) => req<DaySummary[]>(`/api/buildings/${encodeURIComponent(b)}/days`),
   shift: (b: string, day: string, shift: string) =>

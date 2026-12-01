@@ -177,15 +177,22 @@ def interpret(msg: Message, x: CalloutExtraction, emps: dict[str, Employee], bui
     midnight_ambiguous = base.time() < time(5, 0) and any(r.kind == "TOMORROW" for r in x.days)
 
     # who: name, then building and shift as filters
+    # the absent worker is who the message is about. On the reception log the caller is usually the same
+    # person and can complete a partial name ("Kevin" called by "Kevin Harris"), but someone calling for
+    # another person must never become the absentee.
     name_text = x.absent_worker_name or msg.caller
-    if msg.source == "reception_log" and msg.caller and x.absent_worker_name:
-        name_text = msg.caller if len(msg.caller) >= len(x.absent_worker_name) else x.absent_worker_name
     scored = []
     for e in emps.values():
-        s = max(name_score(name_text, e.hr.first_name, e.hr.last_name),
-                name_score(msg.caller, e.hr.first_name, e.hr.last_name) if msg.source == "reception_log" else 0)
+        s = name_score(name_text, e.hr.first_name, e.hr.last_name)
         if s >= 0.6:
             scored.append((s, e))
+    if msg.source == "reception_log" and x.absent_worker_name and msg.caller:
+        by_caller = [(max(s, name_score(msg.caller, e.hr.first_name, e.hr.last_name)), e) for s, e in scored
+                     if name_score(msg.caller, e.hr.first_name, e.hr.last_name) >= 0.6]
+        if by_caller:
+            scored = by_caller
+        else:
+            ev.notes.append(f"reported by {msg.caller} on behalf of {x.absent_worker_name}")
     candidates_by_name = len(scored)
     stated_b, b_conf = match_building(x.building_text or "", list(buildings)) if x.building_text else (None, 0.0)
     probe_day = days[0] if days else base.date()
@@ -274,6 +281,14 @@ def expand(ev: AbsenceEvent) -> list[AbsenceEvent]:
                              ev.confidence, list(ev.notes), list(ev.hold_reasons), [], ev.alternate_received_at)
         out.append(clone)
     return out
+
+
+def unreported_callouts(coverage, events: list["AbsenceEvent"]) -> list:
+    """Dispatch CALLOUT postings for an absence that reached neither the reception log nor the chat.
+    Nothing can be written to payroll for them (no reason, no notice time), so a person must follow up."""
+    reported = {(ev.employee.id, ev.date) for ev in events if ev.employee and ev.date}
+    return [c for c in coverage if c.reason == "CALLOUT" and c.status != "CANCELLED" and c.absent
+            and (c.absent.id, c.date) not in reported]
 
 
 def attach_confirmations(events: list[AbsenceEvent], log: ExceptionLog) -> list[AbsenceEvent]:

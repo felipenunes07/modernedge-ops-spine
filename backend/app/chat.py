@@ -55,7 +55,10 @@ Tables (Postgres):
 - kpi(building, figures jsonb, refs jsonb): figures has the official KPI values per building (headcount,
   callout_rate, fill_rate, overtime, revenue, labor_cost, gross_margin, unbilled coverage); refs has, per
   figure, a list of {source, ref} to cite.
-- ar_bucket(bucket, open_amount)
+- ar_bucket(bucket, open_amount, refs jsonb)
+- client(name, contractor, entity_code, buildings[], erp_customers[]): one record per client; cite source='contract',
+  ref=a building name
+- department(code, building, entities[], gl_total): ledger departments
 - shift_roster(building, date, shift, contracted, employee_name, role, status, clock_in, clock_out, code, why,
   posting_id, refs jsonb): who was assigned, in, absent and covering per building, day and shift.
 - exception(source, record_ref, issue, action_taken, confidence)
