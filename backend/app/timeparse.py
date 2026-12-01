@@ -48,10 +48,18 @@ def day_first(texts) -> bool:
     return any(a > 12 for a, _ in pairs) and not any(b > 12 for _, b in pairs)
 
 
+def month_first(text: str) -> str:
+    """'13/10/2026 06:46' -> '10/13/2026 06:46': a day-first date at the start of a cell, rewritten month first."""
+    return re.sub(r"^(\d{1,2})([/.-])(\d{1,2})\2(\d{2,4})", r"\3\2\1\2\4", clean(text))
+
+
+def date_part(text: str) -> str:
+    return re.split(r"[ T,]", clean(text), maxsplit=1)[0]
+
+
 def parse_date_in_order(value, dayfirst: bool) -> date | None:
-    m = _NUMERIC_DATE.match(clean(value)) if isinstance(value, str) else None
-    if dayfirst and m:
-        value = f"{m[3]}{m[2]}{m[1]}{m[2]}{m[4]}"
+    if dayfirst and isinstance(value, str):
+        value = month_first(value)
     return parse_date(value)
 
 

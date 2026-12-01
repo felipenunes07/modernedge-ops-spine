@@ -334,3 +334,23 @@ def test_a_month_first_chat_export_stays_month_first(tmp_path):
 def test_a_chat_export_whose_date_order_cannot_be_told_is_read_month_first(tmp_path):
     msgs, issues = _chat(tmp_path, "[10/05/26, 9:15 PM] Carmen Ortiz: a\n[10/06/26, 9:16 PM] Carmen Ortiz: b\n")
     assert [m.at.date() for m in msgs] == [date(2026, 10, 5), date(2026, 10, 6)]
+
+
+def test_a_day_first_roster_reads_hire_dates_day_first(tmp_path):
+    from app.sources import read_roster
+    (tmp_path / "hr").mkdir()
+    (tmp_path / "hr" / "hr_roster.csv").write_text(
+        "employee_id,last_name,first_name,job_class,union_member,home_location,department,shift,employment_type,"
+        "hire_date,status,termination_date,sick_days_remaining_2026_10_01,clinic_day_used_2026\n"
+        "E1,A,B,Porter,Y,BLD-01,410,DAY,PERMANENT,25/03/2024,ACTIVE,,4,N\n"
+        "E2,C,D,Porter,Y,BLD-01,410,DAY,PERMANENT,05/08/2026,ACTIVE,,4,N\n", encoding="utf-8")
+    assert [r.hire_date for r in read_roster(tmp_path)] == [date(2024, 3, 25), date(2026, 8, 5)]
+
+
+def test_day_first_punches_are_read_day_first(tmp_path):
+    from app.sources import read_punches
+    (tmp_path / "time_attendance").mkdir()
+    (tmp_path / "time_attendance" / "punches.csv").write_text(
+        "badge_no,employee_name,site,punch_type,punch_time,device_id\n"
+        "1,A B,S,IN,13/10/2026 06:46,D\n1,A B,S,IN,05/10/2026 06:50,D\n", encoding="utf-8")
+    assert [p.at for p in read_punches(tmp_path)[0]] == [datetime(2026, 10, 13, 6, 46), datetime(2026, 10, 5, 6, 50)]

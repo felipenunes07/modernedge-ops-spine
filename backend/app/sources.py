@@ -10,7 +10,8 @@ from zoneinfo import ZoneInfo
 
 import openpyxl
 
-from .timeparse import clean, day_first, parse_date as _parse_date, parse_date_in_order, parse_stamp, parse_time_of_day
+from .timeparse import (clean, date_part, day_first, month_first, parse_date as _parse_date, parse_date_in_order,
+                        parse_stamp, parse_time_of_day)
 
 LOCAL_TZ = ZoneInfo("America/New_York")
 
@@ -76,8 +77,16 @@ def read_roster(data_dir: Path) -> list[RosterRow]:
     with path.open(encoding="utf-8-sig") as f:
         reader = csv.DictReader(f)
         reader.fieldnames = [h.strip().lower() for h in reader.fieldnames]
-        for i, raw in enumerate(reader, start=2):
-            r = {k: (v or "").strip() for k, v in raw.items() if k}
+        rows = [{k: (v or "").strip() for k, v in raw.items() if k} for raw in reader]
+        dayfirst = day_first([r.get(c, "") for r in rows for c in ("hire_date", "termination_date")])
+
+        def when(text):
+            try:
+                return parse_date_in_order(text, dayfirst)
+            except ValueError:
+                return None
+
+        for i, r in enumerate(rows, start=2):
             sick_col = next((k for k in r if k.startswith("sick_days_remaining")), None)
             clinic_col = next((k for k in r if k.startswith("clinic_day_used")), None)
             etype = r["employment_type"].upper()
@@ -93,9 +102,9 @@ def read_roster(data_dir: Path) -> list[RosterRow]:
                 department=norm_dept(r["department"]),
                 shift=SHIFTS.get(r["shift"].upper(), r["shift"].upper()),
                 employment_type=EMPLOYMENT_TYPES.get(etype, etype),
-                hire_date=parse_date(r["hire_date"]),
+                hire_date=when(r["hire_date"]),
                 status=r["status"].upper(),
-                termination_date=parse_date(r.get("termination_date")),
+                termination_date=when(r.get("termination_date")),
                 sick_days_remaining=_int(r[sick_col]) if sick_col else 0,
                 clinic_day_used=flag(r[clinic_col]) if clinic_col else False,
                 primary_language=r.get("primary_language", ""),
@@ -184,16 +193,19 @@ def read_punches(data_dir: Path) -> tuple[list[Punch], dict[str, str]]:
             reader = csv.DictReader(f)
             cols = {k: next(c for c in names if c in reader.fieldnames) for k, names in PUNCH_COLUMNS.items()}
             rows += [(path, i, r, cols) for i, r in enumerate(reader, start=2)]
-    reference = _export_reference([r[cols["at"]] for _, _, r, cols in rows])
+    texts = [r[cols["at"]] for _, _, r, cols in rows]
+    dayfirst = day_first([date_part(t) for t in texts if not _punch_aware(t)])
+    stamps = [month_first(t) if dayfirst and not _punch_aware(t) else t for t in texts]
+    reference = _export_reference(stamps)
     punches = []
-    for path, i, r, cols in rows:
+    for (path, i, r, cols), stamp in zip(rows, stamps):
                 site = r[cols["site"]].strip()
                 punches.append(Punch(
                     badge=_badge(r[cols["badge"]]),
                     name=r[cols["name"]].strip(),
                     site_text=site_codes.get(site, site),
                     kind=_punch_kind(r[cols["kind"]]),
-                    at=_punch_time(r[cols["at"]], reference),
+                    at=_punch_time(stamp, reference),
                     device=r[cols["device"]].strip(),
                     ref=f"{path.name}:{i}",
                     aware=_punch_aware(r[cols["at"]]),
