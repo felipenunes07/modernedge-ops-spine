@@ -81,6 +81,35 @@ def final_assignment(events: list[dict]) -> tuple[str | None, str | None]:
     return worker, fill
 
 
+SHIFT_CODES = {"D": "D", "DAY": "D", "DAYS": "D", "AM": "D", "N": "N", "NIGHT": "N", "NIGHTS": "N", "PM": "N"}
+
+
+def normalize_postings(postings: list[dict], log: ExceptionLog) -> list[dict]:
+    """One record per posting_id (the latest update wins: the API can page the same posting twice), the shift as
+    D or N, and the shift date as a plain date. A posting that still cannot be read is reported and left out."""
+    latest: dict[str, dict] = {}
+    for p in postings:
+        pid = p.get("posting_id")
+        if pid in latest:
+            log.add("dispatch/postings", pid, "posting returned more than once", "latest update used", 0.9)
+            if str(p.get("updated_at") or "") < str(latest[pid].get("updated_at") or ""):
+                continue
+        latest[pid] = p
+    out = []
+    for p in latest.values():
+        shift = SHIFT_CODES.get(str(p.get("shift") or "").strip().upper())
+        try:
+            day = date.fromisoformat(str(p.get("shift_date") or "")[:10])
+        except ValueError:
+            day = None
+        if shift is None or day is None:
+            log.add("dispatch/postings", p.get("posting_id"), f"shift {p.get('shift')!r} on {p.get('shift_date')!r} not readable",
+                    "posting left out", 0.0)
+            continue
+        out.append({**p, "shift": shift, "shift_date": day.isoformat()})
+    return out
+
+
 def build_coverage(postings: list[dict], site_building: dict[str, str], buildings: dict[str, Building],
                    workers: dict[str, Employee], emps: dict[str, Employee], wages: WageSchedule,
                    period: tuple[date, date], log: ExceptionLog) -> list[Coverage]:

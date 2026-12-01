@@ -19,7 +19,7 @@ from .clients import ApiError, DispatchClient, FinanceClient, PayrollClient
 from .attendance import localize_punches, unrostered_punches
 from .config import Settings
 from .contracts import load_contracts
-from .coverage import attach_punches, backup_note, build_coverage, match_invoices
+from .coverage import attach_punches, backup_note, build_coverage, match_invoices, normalize_postings
 from .decisions import write_decisions_log
 from .exceptions import ExceptionLog
 from .extraction import LlmReader
@@ -219,6 +219,7 @@ def process(s: Settings, snap: ApiSnapshot, reader, payroll, store=None) -> RunR
     for err in snap.errors:
         xlog.add("finance/reports", err.split(":")[0], f"report not available: {err}", "continued without it", 0.5)
     payroll_codes = {c["code"] for c in snap.payroll_codes}
+    snap.postings = normalize_postings(snap.postings, xlog)
     invoice_lines, later_lines, ar_docs, gl_lines = [], [], [], []
     for ent in [e["entity_code"] for e in snap.entities]:
         bad: list[str] = []

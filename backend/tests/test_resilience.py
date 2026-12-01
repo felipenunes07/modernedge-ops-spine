@@ -142,3 +142,29 @@ def test_a_roster_without_a_sick_balance_holds_sick_absences_instead_of_coding_t
     sick = [x for x in res.submissions if x.event.kind == "SICK"]
     assert sick and all(x.event.held for x in sick)
     assert "sick_days_remaining" in issues(res)
+
+
+def _postings(fn):
+    def damage(j):
+        for p in j["postings"]:
+            fn(p)
+    return damage
+
+
+@needs_sample
+def test_a_posting_the_api_returns_twice_is_covered_and_billed_once(tmp_path):
+    import copy
+    base = run_with_snapshot(tmp_path / "a", lambda j: None)
+    doubled = run_with_snapshot(tmp_path / "b", lambda j: j.__setitem__("postings", j["postings"] + copy.deepcopy(j["postings"])))
+    assert len(doubled.coverage) == len(base.coverage) == 63
+    assert sum(c.billable or 0 for c in doubled.coverage) == sum(c.billable or 0 for c in base.coverage)
+
+
+@needs_sample
+@pytest.mark.parametrize("damage", [
+    _postings(lambda p: p.__setitem__("shift", {"D": "day", "N": "Night"}[p["shift"]])),
+    _postings(lambda p: p.__setitem__("shift_date", p["shift_date"] + "T00:00:00Z")),
+])
+def test_posting_fields_written_differently_read_the_same(tmp_path, damage):
+    res = run_with_snapshot(tmp_path, damage)
+    assert (len(res.submissions), len(res.coverage)) == (52, 63)
