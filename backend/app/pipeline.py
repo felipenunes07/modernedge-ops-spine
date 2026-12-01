@@ -123,15 +123,22 @@ class RunResult:
     ta_site_codes: dict = field(default_factory=dict)
 
 
-def derive_period(punches) -> str:
-    months = Counter(p.at.strftime("%Y-%m") for p in punches)
-    return months.most_common(1)[0][0]
+def derive_period(punches, log_rows=()) -> str:
+    """The month most punches fall in (a tie goes to the later month: a night shift's last punch spills into
+    the next day, never the previous one); with no punches, the call log's; with neither, PERIOD must be set."""
+    for stamps in ([p.at for p in punches], [r.logged_at for r in log_rows]):
+        months = Counter(s.strftime("%Y-%m") for s in stamps)
+        if months:
+            top = max(months.values())
+            return max(m for m, n in months.items() if n == top)
+    raise RuntimeError("no time-clock punches or call log rows to derive the period from; set PERIOD (YYYY-MM)")
 
 
 def run(s: Settings, store=None) -> RunResult:
     s.output_dir.mkdir(parents=True, exist_ok=True)
     if not s.period:
-        object.__setattr__(s, "period", derive_period(read_punches(s.data_dir)[0]))
+        object.__setattr__(s, "period", derive_period(read_punches(s.data_dir)[0],
+                                                      read_callout_log_with_issues(s.data_dir)[0]))
     payroll = PayrollClient(s)
     snap = collect(s, payroll)
     snap.save(s.raw_dir)
@@ -150,7 +157,7 @@ def process(s: Settings, snap: ApiSnapshot, reader, payroll, store=None) -> RunR
     roster = read_roster(s.data_dir)
     punches, ta_codes = read_punches(s.data_dir)
     if not s.period:
-        object.__setattr__(s, "period", derive_period(punches))
+        object.__setattr__(s, "period", derive_period(punches, read_callout_log_with_issues(s.data_dir)[0]))
     start, end = s.period_start, s.period_end
     log.info("period %s (%s to %s)", s.period, start, end)
     log_rows, log_issues = read_callout_log_with_issues(s.data_dir)
@@ -192,6 +199,9 @@ def process(s: Settings, snap: ApiSnapshot, reader, payroll, store=None) -> RunR
             xlog.add(f"{ent}/AR_OPEN", ent, f"parsed {len(docs)} records, report says {n}", "records used as parsed", 0.3)
         ar_docs += docs
         gl = parse_gl_labor(ent, snap.reports[f"GL_LABOR/{ent}/{s.period}"])
+        for row in gl.unparsed:
+            xlog.add(f"{ent}/GL_LABOR", row[:60], "GL line looks like data but could not be read",
+                     "not counted in labor cost; check the report layout", 0.0)
         for dept, tot in gl.dept_totals.items():
             parsed = sum(l.amount for l in gl.lines if l.dept == dept)
             if parsed != tot:
@@ -238,10 +248,7 @@ def process(s: Settings, snap: ApiSnapshot, reader, payroll, store=None) -> RunR
         events += co.expand(ev)
     events = co.attach_confirmations(events, xlog)
     events = co.dedupe(events, xlog)
-    co.code_events(events, (start, end))
-    for ev in events:
-        if ev.coded and ev.coded.code and ev.coded.code not in payroll_codes:
-            ev.hold_reasons.append(f"code {ev.coded.code} not accepted by payroll")
+    co.code_events(events, (start, end), payroll_codes)
 
     # a person's review decision outlives the run that asked for it
     apply_reviews(events, store.review_decisions() if store else {}, payroll_codes)

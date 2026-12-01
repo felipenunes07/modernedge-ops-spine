@@ -158,6 +158,31 @@ def read_amendment(llm: Llm, path: Path, text: str) -> AmendmentExtraction:
                        cache_parts=("amendment", file_digest(path)))
 
 
+# ---------------------------------------------------------------- Agreements the parser cannot read
+
+class AgreementBuilding(BaseModel):
+    name: str = Field(description="Building name exactly as Schedule B writes it")
+    day_posts: int
+    night_posts: int
+    fixed_monthly_fee: float | None = Field(description="Monthly fee in dollars when priced as a fixed fee, else null")
+    markup_percent: float | None = Field(description="Cost-plus markup percent (12 for 12%) when cost plus, else null")
+    coverage_billable: bool = Field(description="True when coverage labor is separately billable")
+
+
+class AgreementExtraction(BaseModel):
+    buildings: list[AgreementBuilding]
+
+
+AGREEMENT_SYSTEM = """You read Schedule B of a building-services agreement. List each building with its day posts,
+night posts, pricing (a fixed monthly fee, or a cost-plus markup percent) and whether coverage labor is separately
+billable. Report only what the schedule states."""
+
+
+def read_agreement(llm: Llm, path: Path, text: str) -> AgreementExtraction:
+    return llm.extract(AGREEMENT_SYSTEM, [{"type": "text", "text": text}], AgreementExtraction,
+                       cache_parts=("agreement", file_digest(path)))
+
+
 class LlmReader:
     """The production reader: every unstructured input goes through the model, cached."""
 
@@ -172,3 +197,6 @@ class LlmReader:
 
     def amendment(self, path: Path, text: str) -> AmendmentExtraction | None:
         return read_amendment(self.llm, path, text)
+
+    def agreement(self, path: Path, text: str) -> AgreementExtraction | None:
+        return read_agreement(self.llm, path, text)

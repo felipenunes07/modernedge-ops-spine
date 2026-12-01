@@ -231,3 +231,14 @@ def test_unusual_cells_do_not_crash():
     assert _vm_time(46314.25, datetime(2026, 10, 20, 8, 40)) == datetime(2026, 10, 19, 6, 0)
     assert _vm_time("22:15", datetime(2026, 10, 20, 8, 40)) == datetime(2026, 10, 19, 22, 15)
     assert _vm_time("07:15", datetime(2026, 10, 20, 8, 40)) == datetime(2026, 10, 20, 7, 15)
+
+
+def test_a_code_payroll_does_not_accept_is_held_before_it_can_use_a_balance():
+    e = emp(sick=5)
+    first = event(e, date(2026, 10, 5), kind="CLINIC")
+    second = event(e, date(2026, 10, 20), kind="CLINIC")
+    first.coded = second.coded = None
+    code_events([first, second], (date(2026, 10, 1), date(2026, 10, 31)), accepted_codes={"SKP", "SKU", "LTN", "PER"})
+    assert first.held and any("not accepted by payroll" in h for h in first.hold_reasons)
+    assert second.held  # the clinic day was never used, so the second visit is not a plain PER
+    assert second.coded.code != "PER" or any("earlier" in h for h in second.hold_reasons)

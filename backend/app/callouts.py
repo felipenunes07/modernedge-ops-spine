@@ -367,7 +367,7 @@ def uses_balance(c: CodedAbsence) -> bool:
     return c.code in ("SKP", "CLN") or "no sick days left" in c.rule or "already used" in c.rule
 
 
-def code_events(events: list[AbsenceEvent], period: tuple[date, date]) -> None:
+def code_events(events: list[AbsenceEvent], period: tuple[date, date], accepted_codes: set[str] | None = None) -> None:
     """Apply Article 14 per employee in date order. Held events do not consume balances."""
     by_emp: dict[str, list[AbsenceEvent]] = defaultdict(list)
     for ev in events:
@@ -408,7 +408,10 @@ def code_events(events: list[AbsenceEvent], period: tuple[date, date]) -> None:
             for ev in live:
                 ev.coded = coded[f"{ev.message.source}|{ev.message.ref}|{ev.date}"]
                 earlier = [p for p in pending if p.kind == ev.kind and p.date < ev.date]
-                if earlier and uses_balance(ev.coded):
+                if accepted_codes is not None and ev.coded.code and ev.coded.code not in accepted_codes:
+                    ev.hold_reasons.append(f"code {ev.coded.code} not accepted by payroll")
+                    new_hold = True
+                elif earlier and uses_balance(ev.coded):
                     ev.hold_reasons.append(f"code depends on the {ev.kind.lower()} balance, and an earlier "
                                            f"{ev.kind.lower()} absence on {earlier[0].date} is still held for review")
                     new_hold = True

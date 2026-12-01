@@ -1,7 +1,8 @@
 """KPI calculations, exactly as docs/kpi_definitions.md defines them. Every figure keeps its source refs."""
 
+import re
 from collections import defaultdict
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from datetime import date, timedelta
 from decimal import Decimal
 
@@ -159,6 +160,10 @@ def compute_kpis(buildings: dict[str, Building], emps: dict[str, Employee], even
             log.add(f"{l.entity}/INV_REG", l.ref, "invoice line has no service period",
                     "excluded from revenue; confirm which month it belongs to", 0.3)
             continue
+        if not re.fullmatch(r"\d{4}-\d{2}", l.service_period):
+            log.add(f"{l.entity}/INV_REG", l.ref, f"service period '{l.service_period}' not recognised",
+                    "excluded from revenue; confirm which month it belongs to", 0.3)
+            continue
         if l.service_period != period_label:
             continue
         b = match_building(l.site, names)[0]
@@ -182,6 +187,7 @@ def compute_kpis(buildings: dict[str, Building], emps: dict[str, Employee], even
 
 
 BUCKETS = ["current", "1_30", "31_60", "61_90", "over_90"]
+INVOICE_LIKE = {"INV", "DM"}  # amounts the customer owes by a due date
 
 
 def bucket(days_past_due: int) -> str:
@@ -207,16 +213,20 @@ class OpenItem:
 
 def ar_aging(docs: list[ArDoc], as_of: date, log: ExceptionLog) -> tuple[dict[str, Decimal], list[OpenItem]]:
     applied: dict[tuple[str, str], Decimal] = defaultdict(lambda: ZERO)
-    invoices = {(d.entity, d.doc_no): d for d in docs if d.doc_type == "INV"}
+    invoices = {(d.entity, d.doc_no.upper()): d for d in docs if d.doc_type in INVOICE_LIKE}
     items: list[OpenItem] = []
     for d in docs:
         if d.doc_date > as_of:
             log.add(f"{d.entity}/AR_OPEN", d.doc_no, f"dated {d.doc_date}, after {as_of}", "excluded from aging", 0.9)
             continue
         if d.doc_type == "PMT":
-            target = invoices.get((d.entity, d.apply_to)) if d.apply_to else None
+            if d.amount > 0:
+                log.add(f"{d.entity}/AR_OPEN", d.doc_no, f"payment printed as positive {d.amount}",
+                        "treated as cash received (reduces the balance)", 0.7)
+                d = replace(d, amount=-d.amount)
+            target = invoices.get((d.entity, d.apply_to.upper())) if d.apply_to else None
             if target is not None and target.doc_date <= as_of:
-                applied[(d.entity, d.apply_to)] += d.amount  # payments are negative
+                applied[(d.entity, target.doc_no.upper())] += d.amount  # payments are negative
             else:
                 # unapplied cash is open credit, aged from its own date like a credit memo
                 items.append(OpenItem(d, d.amount, d.doc_date, (as_of - d.doc_date).days, bucket((as_of - d.doc_date).days)))
@@ -226,8 +236,8 @@ def ar_aging(docs: list[ArDoc], as_of: date, log: ExceptionLog) -> tuple[dict[st
     for d in docs:
         if d.doc_date > as_of or d.doc_type == "PMT":
             continue
-        if d.doc_type == "INV":
-            open_amt = d.amount + applied[(d.entity, d.doc_no)]
+        if d.doc_type in INVOICE_LIKE:
+            open_amt = d.amount + applied[(d.entity, d.doc_no.upper())]
             if open_amt == 0:
                 continue
             if open_amt < 0:
@@ -237,7 +247,10 @@ def ar_aging(docs: list[ArDoc], as_of: date, log: ExceptionLog) -> tuple[dict[st
                 log.add(f"{d.entity}/AR_OPEN", d.doc_no, "invoice has no due date", "aged from document date", 0.6)
             days = (as_of - due).days
             items.append(OpenItem(d, open_amt, due, days, bucket(days)))
-        else:  # credit memos and anything else: open at its own amount, aged from its document date
+        else:  # credit memos, and anything unknown: open at its own amount, aged from its document date
+            if d.doc_type != "CM":
+                log.add(f"{d.entity}/AR_OPEN", d.doc_no, f"document type '{d.doc_type}' not recognised",
+                        "aged from its document date at its own amount", 0.4)
             days = (as_of - d.doc_date).days
             items.append(OpenItem(d, d.amount, d.doc_date, days, bucket(days)))
     totals = {b: ZERO for b in BUCKETS}

@@ -36,6 +36,11 @@ class Settings:
     # events below this confidence go to the review queue instead of payroll
     review_threshold: float = field(default_factory=lambda: float(_env("REVIEW_THRESHOLD", "0.8")))
 
+    def __post_init__(self):
+        if self.period:  # 'Oct 2026', '10/2026', '202610' -> '2026-10'
+            from .finance_reports import norm_period
+            object.__setattr__(self, "period", norm_period(self.period))
+
     @property
     def period_start(self) -> date:
         y, m = map(int, self.period.split("-"))
