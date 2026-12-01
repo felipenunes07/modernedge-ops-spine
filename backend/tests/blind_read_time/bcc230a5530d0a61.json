@@ -1,0 +1,14 @@
+{
+ "is_absence_report": false,
+ "not_absence_reason": "Chatter: clarification about which worker is a floater vs. the new hire at Bramwell",
+ "is_repeat_of_earlier_report": false,
+ "absent_worker_name": null,
+ "absence_type": null,
+ "building_text": null,
+ "shift": null,
+ "days": [],
+ "stated_contact_time": null,
+ "stated_contact_day": null,
+ "english_summary": "Paul Brennan clarifies that one person is a floater and the Bramwell one is the new hire.",
+ "confidence": 0.9
+}

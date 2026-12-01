@@ -24,6 +24,7 @@ from tests.test_golden import DATA, SNAP
 
 ANSWERS = Path(__file__).parent / "blind_read"
 REWRITTEN = Path(__file__).parent / "blind_read_rewritten"
+TIME_WORDS = Path(__file__).parent / "blind_read_time"
 needs_sample = pytest.mark.skipif(not (DATA.exists() and (SNAP / "api_snapshot.json").exists()), reason="no sample")
 
 
@@ -49,14 +50,14 @@ def decisions(r):
                    x.event.coded.code if x.event.coded else None, x.decision) for x in r.submissions)
 
 
-def rewritten_data(tmp_path) -> Path:
+def rewritten_data(tmp_path, folder=REWRITTEN) -> Path:
     """The sample with every message replaced by the same facts reworded (slang, typos, Serbian, Polish, Spanish,
     Portuguese, Albanian), written by a separate agent; same rows and chat lines."""
     import re
     import shutil
 
     import openpyxl
-    new = json.loads((REWRITTEN / "_rewritten_messages.json.txt").read_text(encoding="utf-8"))
+    new = json.loads((folder / "_rewritten_messages.json.txt").read_text(encoding="utf-8"))
     out = tmp_path / "data"
     shutil.copytree(DATA, out)
     xlsx = next((out / "callouts").glob("*.xlsx"))
@@ -78,14 +79,15 @@ def rewritten_data(tmp_path) -> Path:
 
 
 @needs_sample
-@pytest.mark.parametrize("which", ["as written", "reworded"])
+@pytest.mark.parametrize("which", ["as written", "reworded", "time words"])
 def test_a_blind_independent_reading_of_every_message_gives_the_golden_decisions(tmp_path, which):
-    data = DATA if which == "as written" else rewritten_data(tmp_path)
+    folder = {"as written": ANSWERS, "reworded": REWRITTEN, "time words": TIME_WORDS}[which]
+    data = DATA if which == "as written" else rewritten_data(tmp_path, folder)
     s = Settings(data_dir=data, output_dir=tmp_path / "blind", period="2026-10", payroll_mode="dry-run", anthropic_api_key="x")
     llm = Llm(s)
     llm.cache_dir = tmp_path / "cache"
     llm.cache_dir.mkdir()
-    answers = BlindAnswers(ANSWERS if which == "as written" else REWRITTEN)
+    answers = BlindAnswers(folder)
     llm.client = SimpleNamespace(beta=SimpleNamespace(messages=answers))
     blind = process(s, ApiSnapshot.load(SNAP), LlmReader(llm), FakePayroll([]))
     if answers.missing:

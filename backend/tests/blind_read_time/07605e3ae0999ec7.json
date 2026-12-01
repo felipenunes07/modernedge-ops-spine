@@ -1,0 +1,14 @@
+{
+ "is_absence_report": false,
+ "not_absence_reason": "Building chatter: freight elevator out of service",
+ "is_repeat_of_earlier_report": false,
+ "absent_worker_name": null,
+ "absence_type": null,
+ "building_text": "Bramwell Annex",
+ "shift": null,
+ "days": [],
+ "stated_contact_time": null,
+ "stated_contact_day": null,
+ "english_summary": "Bramwell Annex freight elevator is down again; using the stairs.",
+ "confidence": 0.95
+}

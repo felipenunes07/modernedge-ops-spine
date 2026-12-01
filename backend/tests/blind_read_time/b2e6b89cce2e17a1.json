@@ -1,0 +1,14 @@
+{
+ "is_absence_report": false,
+ "not_absence_reason": "Building chatter: manager asking staff to stop texting call-outs to him directly and use the front desk line",
+ "is_repeat_of_earlier_report": false,
+ "absent_worker_name": null,
+ "absence_type": null,
+ "building_text": null,
+ "shift": null,
+ "days": [],
+ "stated_contact_time": null,
+ "stated_contact_day": null,
+ "english_summary": "Paul Brennan asks people to stop texting call-outs to him directly and use the front desk line instead.",
+ "confidence": 0.95
+}

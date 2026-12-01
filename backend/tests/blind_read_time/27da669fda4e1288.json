@@ -1,0 +1,12 @@
+{
+ "changes": [
+  {
+   "building": "Corlett Building",
+   "field": "NIGHT_POSTS",
+   "old_value": "7",
+   "new_value": "8",
+   "effective_date": "2026-09-01",
+   "clause": "Effective September 1, 2026, the number of night posts at Corlett Building stated in Schedule B is increased from 7 to 8, to support the additional tenant floors placed in service on that date."
+  }
+ ]
+}
