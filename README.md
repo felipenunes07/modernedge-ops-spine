@@ -1,0 +1,129 @@
+# Operations and financial spine
+
+Leadership at a unionized building-services company cannot see who is in each building or what each building earns, and call-outs reach payroll and billing by hand. This system reads the client's files and its three systems, resolves one record per employee, building, department and client, and produces the KPI figures, AR aging, payroll writes, coverage backup notes, exceptions and decisions log that the package README defines. It also runs an interface over the same data.
+
+## Run it
+
+1. Start the client systems from the package: `cd mock_systems && docker compose up --build`.
+2. Put the client files in `./data`, or set `DATA_DIR`.
+3. Put `ANTHROPIC_API_KEY=...` in `.env` next to `docker-compose.yml`.
+4. Run `docker compose up --build`.
+
+The `pipeline` service runs once and writes `./output`. Then the interface is at http://localhost:3000, and the API is at http://localhost:8000.
+
+| Variable | Default | Meaning |
+|---|---|---|
+| `DATA_DIR` | `./data` | Client files |
+| `PAYROLL_URL`, `DISPATCH_URL`, `FINANCE_URL` | `http://host.docker.internal:8081` / `8082` / `8083` | The three client systems |
+| `ANTHROPIC_API_KEY` | none | Model used to read call-out messages, scanned forms and the chatbot |
+| `PAYROLL_MODE` | `live` | `dry-run` decides everything and writes nothing to payroll |
+| `PERIOD` | derived from the time clock | Reporting month, `YYYY-MM` |
+
+A run reads every input fresh. Running it again converges: it writes nothing new to payroll, and it rebuilds `./output` and the database from the sources.
+
+## Outputs
+
+| File | What it holds |
+|---|---|
+| `output/kpis_by_building.csv` | One row per building, named as in its Schedule B, with the columns and formats of the package README |
+| `output/ar_aging.csv` | Open receivables as of the period end, by bucket, both legal entities |
+| `output/payroll_submissions.csv` | One row per absence decided: written or held for review, with the status payroll reports |
+| `output/backup_notes/<posting_id>.txt` | One note per filled coverage shift at a building whose agreement makes coverage billable, in the template its Exhibit C requires |
+| `output/exceptions.csv` | Every record that could not be resolved or was flagged, with the action taken and a confidence |
+| `output/decisions_log.md` | The standing interpretation decisions, then this run's conflicts, held absences and tie-outs |
+| `output/payroll_audit.jsonl` | Every payroll request and response |
+
+## Architecture
+
+```
+data/ files ─┐                          ┌─ output/*.csv, notes, decisions log
+             ├─ collect ─ process ──────┤
+3 APIs ──────┘   (raw      (resolve,    └─ Postgres ─ API ─ React interface
+                 snapshot)  decide,                    └─ chatbot (read-only SQL)
+                            write payroll)
+```
+
+`backend/app` holds the Python, organised by job:
+
+- **`pipeline.py`** runs one pass. `collect()` reads the three systems into a raw snapshot. `process()` does everything after that, and takes the model reader as a parameter, so tests run the whole decision path on hand-written extractions.
+- **`sources.py`, `contracts.py` and `finance_reports.py`** read the files, the PDFs and the ERP's print reports. These parsers are deterministic.
+- **`resolve.py` and `names.py`** resolve buildings, departments and employees across sources by evidence. Nothing about this dataset is hard-coded. A test renames every HR location code and requires identical KPIs.
+- **`extraction.py` and `llm.py`** hold what the model is asked to read. That covers call-out messages in four languages, scanned Personnel Action Forms, and amendment clauses the regex does not recognise. Every answer is validated against a schema and cached.
+- **`callouts.py` and `absence_rules.py`** decide the absences. They work out which day a message means, who the worker is, when notice was received, and the payroll code under Article 14. All of it is deterministic code.
+- **`payroll_writer.py`** writes each absence to payroll exactly once (see below).
+- **`coverage.py` and `kpis.py`** handle coverage, overtime, billable amounts, invoice matching, the KPIs and AR aging.
+- **`store.py`, `api.py` and `chat.py`** cover Postgres, the HTTP API and the chatbot.
+
+`frontend/` is React and TypeScript. It has six views: KPI panel and tie-outs, building view, payroll decisions, review queue, chatbot and exceptions. Every figure opens the source records it was computed from.
+
+**Traceability.** Every input record is stored in `source_record(source, ref, data)`: roster row, punch, call-out, chat message, model extraction, dispatch posting, invoice line, GL line, AR document and contract building. Each KPI figure, roster line and chatbot answer carries the `(source, ref)` keys behind it.
+
+## How the money figures are calculated
+
+The KPI definitions in the package govern every figure. Where they and the data disagree, the definition wins and the conflict goes to the decisions log.
+
+- **Revenue** is the sum of every invoice line whose service period is the month, for the building. Contract, coverage, sundry and credit lines are all included, from both legal entities, whatever the invoice date. Example: Corlett includes a coverage invoice dated November 2 that covers October.
+- **Labor cost** is every GL labor line of the building's ledger department, across all accounts and both entities.
+- **Gross margin** is revenue minus labor cost. **Gross margin %** is gross margin divided by revenue.
+- **Unbilled coverage** applies only at buildings whose agreement makes coverage billable (cost-plus). It counts every filled coverage posting, call-out or vacation, that has no matching coverage line on any invoice.
+  - **Matching.** An invoice line is matched by the `ref P-...` it cites. Without a citation, it is matched by building, date, shift, the replacement's name and finally the amount. The next period's invoice register is checked too, so coverage invoiced late is not counted.
+  - **Billable amount per shift.** `8 h × base rate × 1.5 if on overtime × (1 + burden) × (1 + markup)`, rounded to the cent. The base rate and burden are the covering employee's own: the CBA 2026 rate and 32% for the bargaining unit, the rate card and 18% for non-union and temps. The markup is the one in force on the shift date.
+  - **Check against the client's invoices.** This rule reproduces the client's own coverage invoices to the cent.
+- **Overtime dollars** are 8 hours × the covering employee's base rate × 1.5 for each coverage shift filled on overtime, wages only.
+- **AR aging** is as of the period end. An invoice is open at its amount less the payments applied to it. A credit memo is open at its own amount, aged from its document date. Items are bucketed by days past due.
+
+**Tie-outs.** Each run checks that building revenue sums to the invoice registers and building labor cost to the GL, to the cent. It also compares GL straight-time wages with the scheduled shifts at the wage schedule. That comparison is an estimate, and a gap above 5% is shown.
+
+## Call-outs to payroll
+
+1. **The model reads the message.** It reports who, which days (as today, tomorrow, a weekday or a date), the reason, the building and the shift, and any contact time the message states. It never sets a date or a code.
+2. **Code decides when notice was received.**
+   - A phone call counts from the time reception logged it.
+   - A voicemail counts from the phone system's timestamp, not the next-morning transcription.
+   - A manager's chat message counts from the time the manager says the worker texted.
+   - A voicemail with no timestamp is bounded by the last reception close. It is held if that uncertainty changes the code or the day.
+3. **Code identifies the worker** by name, building and shift. A dispatch call-out posting breaks a tie between two people with the same name, or settles "tomorrow" in a voicemail left after midnight. A tie that no posting settles is held.
+4. **One absence per employee per date.** The earliest report wins, because notice runs from it.
+5. **Article 14 applies in date order:** eligibility, then notice, then balance. Late notice does not use a sick day. A held absence never uses a balance.
+
+**Exactly once.** The payroll API has no idempotency key and accepts duplicates, and a 503 can still create the submission (observed on the running service). Each submission carries a key in its note, and the writer follows these rules:
+- After any response other than 202, it looks the absence up before posting again.
+- After writing, it voids duplicates of absences written in this run.
+- It never voids a submission for an absence it did not re-decide in this run. That case is reported instead.
+- An entry made outside this system is adopted if it agrees and held if it does not.
+- `final_status` is read back from payroll.
+
+`backend/scripts/verify_payroll_idempotency.py` proves this against a local payroll service (it refuses to reset anything not on localhost). It resets payroll, runs twice and checks the result. The last run sent 69 posts for 50 absences and met 22 transient errors. It found 3 cases where a 503 had written anyway and did not post them again. It ended with 0 duplicates and 50 POSTED, and the second run sent no posts.
+
+**Review queue.** Held absences go to the review queue in the interface. Approving one writes it through the same writer and logs the decision.
+
+## Tests
+
+```
+cd backend
+pip install -r requirements.txt
+python -m pytest                          # 64 tests
+DATABASE_URL=postgresql://... python -m pytest tests/test_chat.py
+python -m scripts.verify_payroll_idempotency   # needs the mock systems running
+```
+
+- **`test_golden.py`** runs the whole decision path on the sample data, with hand-written extractions in place of the model. It compares the result with expectations I derived by hand from the sources: all 52 absences (who, date, code, written or held), the KPI counts for every building, AR buckets, revenue and labor tie-outs, backup-note privacy, and a renamed-location-codes variant. It is skipped when the sample data is absent.
+- **`test_absence_rules.py`** covers Article 14 edge cases.
+- **`test_payroll_writer.py`** covers a fake payroll that fails like the real one.
+- **`test_finance_reports.py`** covers the report parsers.
+- **`test_calculations.py`** covers billable amounts against the client's invoices, AR, dates and punches.
+- **`test_names.py`** covers name and building matching.
+- **`test_chat.py`** covers the chatbot's SQL and citation guardrails.
+
+## Decisions
+
+Every interpretation call and its reason is in [`backend/docs/decisions.md`](backend/docs/decisions.md), which is copied into `output/decisions_log.md` with the run's own conflicts.
+
+## Deferred and known limits
+
+- **Time zones.** Time-clock offsets are converted to America/New_York. Every sample site is in New York; a site in another zone would need its dispatch time zone applied to punches.
+- **Amendments.** Pricing amendments are extracted by the model and applied by effective date. Only post-count amendments occur in the sample, so the pricing path is untested on real data.
+- **Shared ledger departments.** A department shared by two buildings is flagged, but its labor cost is not split, because the KPI definitions give no allocation rule.
+- **Labor variance found by the tie-out.** Meridian Plaza's GL wages run about 11% above the roster estimate, and Meridian One's about 2% below. The weekly pattern suggests wages for the employee who transferred on 10/19 stayed on the old department. Labor cost follows the GL as the KPI definition requires; the variance is reported, not corrected.
+- **Interface access.** The interface has no login. The review queue's approve button writes to payroll, so it should sit behind authentication before anyone outside the team can reach it.
+- **Chatbot scope.** The chatbot answers from one run's tables. It does not compare months.
