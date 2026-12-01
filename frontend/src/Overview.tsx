@@ -3,7 +3,8 @@ import { Absence, ArBucket, api, KpiRow, Ref, RunInfo } from "./api";
 import { payrollOutcome } from "./Absences";
 import { Comparison } from "./Comparison";
 import { KpiTable } from "./KpiTable";
-import { DailyChart, Featured, PortfolioHeader, HeroStat, pickFeatured, Pipeline } from "./Story";
+import { Casebook } from "./Casebook";
+import { DailyChart, PortfolioHeader, HeroStat } from "./Story";
 import { Card, Code, CODE_LABEL, Icon, money, money0, OpenRefs, pct, SourcesLink, useTip } from "./ui";
 import { Loadable, useLoad } from "./useLoad";
 
@@ -190,11 +191,26 @@ function Receivables({ ar, onOpen }: { ar: ArBucket[]; onOpen: OpenRefs }) {
   );
 }
 
-export function Overview({ run, onOpen, go }: { run: RunInfo | null; onOpen: OpenRefs; go: PortfolioNav }) {
-  const [section, setSection] = useState("Performance");
+const sections = [
+  { label: "Performance", slug: "" }, { label: "Workforce", slug: "workforce" },
+  { label: "Financials", slug: "financials" }, { label: "Call-out journey", slug: "journey" },
+  { label: "All KPIs", slug: "kpis" },
+];
+
+export function Overview({ run, onOpen, go, slug }: { run: RunInfo | null; onOpen: OpenRefs; go: PortfolioNav; slug?: string }) {
+  const section = (sections.find(item => item.slug === slug) ?? sections[0]).label;
   const kpis = useLoad(api.kpis);
   const absences = useLoad(api.absences);
-  const coverage = useLoad(api.coverage);
+  const monthName = run ? new Date(run.period + "-15T12:00").toLocaleDateString("en-US", { month: "long", year: "numeric" }) : "";
+  const portfolioNav = <nav className="analysis-nav" aria-label="Portfolio analysis">
+    {sections.map(item => <button key={item.label} aria-pressed={section === item.label}
+      onClick={() => { location.hash = item.slug ? "/overview/" + item.slug : "/overview"; }}>{item.label}</button>)}
+  </nav>;
+  if (section === "Call-out journey") return <div className="stack portfolio exec-report">
+    {portfolioNav}
+    <Loadable state={absences} what="call-outs">{records => <Casebook absences={records} month={monthName}
+      exceptions={run?.summary.exceptions} onJourney={go.journey} onOpen={onOpen}/>}</Loadable>
+  </div>;
   return (
     <Loadable state={kpis} what="the portfolio">
       {(d) => {
@@ -214,7 +230,6 @@ export function Overview({ run, onOpen, go }: { run: RunInfo | null; onOpen: Ope
         const shortages = understaffed.reduce((total, row) => total - row.figures.headcount_variance, 0);
         const pastDue = d.ar_aging.filter(bucket => bucket.bucket !== "current");
         const overdue = pastDue.reduce((total, bucket) => total + bucket.open_amount, 0);
-        const monthName = run ? new Date(`${run.period}-15T12:00`).toLocaleDateString("en-US", { month: "long", year: "numeric" }) : "";
         const stats: HeroStat[] = [
           { label: "Revenue", value: money0(revenue), sub: "Invoiced for the service month", title: `Revenue ${money(revenue)}`, refs: refs("revenue") },
           { label: "Gross margin", value: marginText, sub: sharedLabor && !laborTie ? "Shared ledger department" : `${money0(margin)} after ${money0(labor)} labor`, title: "Portfolio gross margin", refs: sharedLabor && laborTie ? [...refs("revenue"), ...laborTie.refs] : refs("gross_margin") },
@@ -224,17 +239,14 @@ export function Overview({ run, onOpen, go }: { run: RunInfo | null; onOpen: Ope
         return (
           <div className="stack portfolio exec-report">
             <PortfolioHeader month={monthName} buildings={rows.length} clients={d.clients.length} stats={stats} onOpen={onOpen} />
-            <nav className="analysis-nav" aria-label="Portfolio analysis">
-              {["Performance", "Workforce", "Financials", "Call-out journey", "All KPIs"].map(label =>
-                <button key={label} aria-pressed={section === label} onClick={() => setSection(label)}>{label}</button>)}
-            </nav>
+            {portfolioNav}
             {section === "Performance" && <>
               <div className="exec-decision-grid">
                 <KpiTable compact rows={rows} onOpen={onOpen} onBuilding={go.building}/>
                 <Attention alerts={alerts} onOpen={onOpen} go={go} />
               </div>
               <section className="exec-position" aria-label="Portfolio operating position">
-                <button onClick={() => setSection("Workforce")}>
+                <button onClick={() => { location.hash = "/overview/workforce"; }}>
                   <span>Staffing shortfall</span><strong>{shortages} {shortages === 1 ? "post" : "posts"}</strong>
                   <small>{understaffed.length} of {rows.length} buildings below contract</small><Icon name="arrow" size={14}/>
                 </button>
@@ -242,26 +254,13 @@ export function Overview({ run, onOpen, go }: { run: RunInfo | null; onOpen: Ope
                   <span>Overtime wages</span><strong>{money0(sum("overtime_dollars"))}</strong>
                   <small>{sum("overtime_hours")} coverage hours</small><Icon name="link" size={13}/>
                 </button>
-                <button onClick={() => setSection("Financials")}>
+                <button onClick={() => { location.hash = "/overview/financials"; }}>
                   <span>Past-due receivables</span><strong>{money0(overdue)}</strong>
                   <small>Net balance after the due date</small><Icon name="arrow" size={14}/>
                 </button>
               </section>
               <Comparison rows={rows} onOpen={onOpen} onBuilding={go.building} />
             </>}
-            {section === "Call-out journey" && <Loadable state={absences} what="call-outs">{(list) => (
-              <Loadable state={coverage} what="coverage">{(cov) => {
-                const pick = pickFeatured(list, cov);
-                return (
-                  <>
-                    <Pipeline absences={list} coverage={cov} exceptions={run?.summary.exceptions ?? 0}
-                      go={{ absences: () => go.absences({}), billing: go.billing, review: go.review, quality: go.quality }} />
-                    {pick && <Featured pick={pick} onJourney={go.journey} />}
-                  </>
-                );
-              }}</Loadable>
-            )}</Loadable>}
-
             {section === "Workforce" && <>
             <Loadable state={absences} what="call-outs">{(list) => <DailyChart absences={list} onDay={(date) => go.absences({ date })} />}</Loadable>
 

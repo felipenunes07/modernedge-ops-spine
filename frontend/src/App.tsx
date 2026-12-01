@@ -142,7 +142,7 @@ export default function App() {
             <strong>Reporting period unavailable.</strong><span className="muted">{runState.error}</span>
             <button className="btn ghost sm" onClick={runState.reload}>Retry</button>
           </div>}
-          {route.page === "overview" && <Overview run={run} onOpen={open} go={go} />}
+          {route.page === "overview" && <Overview slug={route.arg} run={run} onOpen={open} go={go} />}
           {route.page === "buildings" && <Buildings selected={route.arg ?? null} select={go.building} onOpen={open} onJourney={go.journey} />}
           {route.page === "absences" && <Absences run={run} key={JSON.stringify(route.filter ?? {})} initial={route.filter ?? {}} onOpen={open} onJourney={go.journey} />}
           {route.page === "billing" && <Billing key={route.arg ?? ""} initialSite={route.arg} onOpen={open} />}

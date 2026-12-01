@@ -84,6 +84,20 @@ def check(base, channel, screenshots=None):
             expect(page.get_by_role("dialog")).to_contain_text("Acceptance rule")
             page.keyboard.press("Escape")
 
+        # Selected evidence must follow the active case, including after a browser reload.
+        cases = sorted(get("absences"), key=lambda a: (a["date"] or "", a["id"]), reverse=True)
+        page.goto(base + "/#/overview/journey")
+        if cases:
+            for index, case in enumerate(cases[:2]):
+                page.locator(".case-result").nth(index).click()
+                expect(page.locator(".case-meta")).to_have_text("Case " + str(case["id"]))
+                expect(page.locator(".case-ledger")).to_be_visible()
+                expect(page.locator(".case-sheet h3")).to_have_text(case["employee_name"] or "Unidentified employee")
+            page.get_by_label("Search call-outs").fill("no such case or building here")
+            expect(page.get_by_role("heading", name="No matching call-outs")).to_be_visible()
+        page.reload()
+        expect(page.get_by_role("heading", name="Call-out investigation")).to_be_visible()
+
         # Exercise the answer renderer without sending business data to a model.
         page.route("**/api/chat", lambda route: route.fulfill(json={
             "answerable": True,
