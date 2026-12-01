@@ -58,9 +58,9 @@ function CalloutRecords({ rows, onOpen, onJourney }: { rows: KpiRow[]; onOpen: O
     const selected = contributions.map(item => {
       const group = candidates.get(JSON.stringify([item.building,item.ref.source,item.ref.ref])) ?? [];
       const absence = item.occurrences === 1 && group.length === 1 ? group[0] : undefined;
-      return { ...item, absence };
-    }).filter(item => textMatch(query,[item.building,item.ref.ref,sourceName(item.ref.source),item.absence?.employee_name,
-      item.absence?.employee_id,item.absence?.date,item.absence?.code,item.absence?.kind]))
+      return { ...item, absence, associated:group };
+    }).filter(item => textMatch(query,[item.building,item.ref.ref,sourceName(item.ref.source),
+      ...item.associated.flatMap(a => [a.employee_name,a.employee_id,a.date,a.code,a.kind])]))
       .sort((a,b) => (b.absence?.date ?? "").localeCompare(a.absence?.date ?? "") || a.building.localeCompare(b.building) || a.ref.ref.localeCompare(b.ref.ref));
     const num = selected.reduce((s,r) => s + r.occurrences,0);
     return <>
@@ -72,7 +72,11 @@ function CalloutRecords({ rows, onOpen, onJourney }: { rows: KpiRow[]; onOpen: O
           <div><strong>{a?.employee_name || sourceName(item.ref.source)}</strong>
             <small>{[item.building, a?.date && shortDate(a.date), shiftName(a?.shift), a?.code].filter(Boolean).join(" · ")}</small>
             <small>{sourceName(item.ref.source)} · {item.ref.ref}{item.occurrences > 1 && " · " + item.occurrences + " counted shifts"}</small></div>
-          <div className="op-actions">{a && <button className="link small" onClick={() => onJourney(a.id)}>Case {a.id}</button>}
+          <div className="op-actions">{!a && item.associated.length > 0 && <details className="op-case-list">
+            <summary>{item.associated.length} related {item.associated.length === 1 ? "case" : "cases"}</summary>
+            {item.associated.map(entry => <button type="button" className="link small" key={entry.id} onClick={()=>onJourney(entry.id)}>
+              Case {entry.id} · {entry.employee_name || "Worker unconfirmed"} · {entry.date ? shortDate(entry.date) : "Date unknown"}
+            </button>)}</details>}{a && <button className="link small" onClick={() => onJourney(a.id)}>Case {a.id}</button>}
             <button className="link small" aria-label={`Original report ${item.ref.ref}`} onClick={() => onOpen(item.building + " · " + sourceName(item.ref.source),[item.ref])}>Original report</button></div>
         </li>;
       })}</ul>

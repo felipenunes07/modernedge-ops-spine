@@ -62,6 +62,14 @@ def check(base, api, channel):
         case.click()
         expect(page.locator("dialog[open]")).to_have_count(2)
         close()
+        # When one message covers more than one case, preserve each link and its shared source.
+        ambiguous = page.locator("details.op-case-list")
+        if ambiguous.count():
+            group = ambiguous.first
+            group.locator("summary").click()
+            group.get_by_role("button").first.click()
+            expect(page.locator("dialog[open]")).to_have_count(2)
+            close()
         page.get_by_role("button", name="Scheduled shifts", exact=True).click()
         roster = next(b for b in buildings if b["refs"]["scheduled_shifts"])
         page.get_by_label("Building", exact=True).select_option(roster["building"])
@@ -71,6 +79,9 @@ def check(base, api, channel):
         close()
         close()
 
+        page.get_by_role("button", name=re.compile("^Dispatch fill rate")).click()
+        ratio(buildings,"filled_postings","postings")
+        close()
         page.goto(base + "/#/overview/kpis")
         page.get_by_role("button", name="All metrics", exact=True).click()
         site = next(b for b in buildings if b["refs"]["revenue"] and b["refs"]["fill_rate"])

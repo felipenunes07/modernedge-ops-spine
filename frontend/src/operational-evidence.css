@@ -1,4 +1,7 @@
 .op-evidence { min-width:0; }
+.op-case-list {max-width:18rem;font-size:.8rem}
+.op-case-list summary {color:var(--accent-ink);cursor:pointer}
+.op-case-list button {display:block;padding-block:3px;text-align:left}
 .op-scope,.op-filters label { display:grid; gap:3px; font-size:11px; font-weight:550; color:var(--muted); }
 .op-scope { max-width:250px; }
 .op-scope select,.op-filters :is(input,select) { min-width:0; max-width:100%; font-size:12px; }
