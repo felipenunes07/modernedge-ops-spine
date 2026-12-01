@@ -56,7 +56,7 @@ data/ files ─┐                          ┌─ output/*.csv, notes, decision
 - **`coverage.py` and `kpis.py`** handle coverage, overtime, billable amounts, invoice matching, the KPIs and AR aging.
 - **`store.py`, `api.py` and `chat.py`** cover Postgres, the HTTP API and the chatbot.
 
-`frontend/` is React and TypeScript. It has seven views covering KPIs and tie-outs, buildings, payroll decisions, coverage billing, the review queue, the chatbot and data quality. Every figure opens the source records it was computed from.
+The React and TypeScript interface opens on **Portfolio overview**. Use the metric selector to rank buildings by revenue, gross margin, call-out rate or unbilled coverage. Select a building name for its shift roster, or select a value to inspect the underlying records. Workforce shows daily staffing, Financials shows labor and receivables, and All KPIs exposes the full building table. The review queue separates held payroll decisions from data exceptions. Ask the data links its answers to source records.
 
 **Traceability.** Every input record is stored in `source_record(source, ref, data)`: roster row, punch, call-out, chat message, model extraction, dispatch posting, invoice line, GL line, AR document and contract building. Each KPI figure, roster line and chatbot answer carries the `(source, ref)` keys behind it.
 

@@ -65,7 +65,7 @@ export default function App() {
   }, []);
   useEffect(() => { api.run().then(setRun, (e) => setError(String(e))); }, []);
 
-  const open = (title: string, refs: Ref[]) => setPanel({ title, refs });
+  const open = (title: string, refs: Ref[]) => setPanel({ title, refs: [...new Map(refs.map(r => [JSON.stringify([r.source, r.ref]), r])).values()] });
   const go = {
     building: (name: string) => { location.hash = href("buildings", name); },
     absences: (f: AbsenceFilter) => { location.hash = href("absences", f.building || f.date ? `${f.building ?? ""}|${f.date ?? ""}` : undefined); },
@@ -81,8 +81,8 @@ export default function App() {
     <div className="shell">
       <aside className="side">
         <div className="brand">
-          <span className="brand-mark">N</span>
-          <div><div className="brand-name">Ops Spine</div><div className="brand-sub">Northgate building services</div></div>
+          <span className="brand-mark" aria-hidden="true"><i/><i/><i/></span>
+          <div><div className="brand-name">Northgate</div><div className="brand-sub">Building services</div></div>
         </div>
         <nav className="nav" aria-label="Main">
           {groups.map((g) => (
@@ -102,9 +102,9 @@ export default function App() {
             <div className="trust" aria-label="Data status">
               <span className="strong" style={{ color: "var(--ink)" }}>Period {run.period}</span>
               <span className={run.summary.ties_ok ? "good" : "crit"}><Icon name={run.summary.ties_ok ? "check" : "alert"} size={13} />{run.summary.ties_ok ? "Revenue and labor tie" : "Tie-out failed"}</span>
-              <span><Icon name="payroll" size={13} />{run.summary.written} absences in payroll</span>
-              <span className={held ? "warn" : ""}><Icon name="clock" size={13} />{held} held for review</span>
-              <span><Icon name="quality" size={13} />{run.summary.exceptions} data exceptions</span>
+
+
+
               {run.summary.payroll_mode === "dry-run" && <span className="warn"><Icon name="alert" size={13} />Payroll in dry-run</span>}
               <span className="xs faint">Run finished {new Date(run.finished_at).toLocaleString("en-US", { month: "short", day: "numeric", hour: "2-digit", minute: "2-digit" })}</span>
             </div>
@@ -114,8 +114,12 @@ export default function App() {
       </aside>
 
       <div style={{ minWidth: 0 }}>
+        <header className="workspace-head">
+          <div className="breadcrumb"><span className="desktop-brand">Ops Spine</span><span className="mobile-brand">Northgate</span><i>/</i><strong>{NAV.find(n => n.page === route.page)?.label}</strong></div>
+          {route.page !== "ask" && <a className="ask-shortcut" href={href("ask")}><Icon name="spark" size={15}/> Ask the data</a>}
+        </header>
         <nav className="topbar-mobile" aria-label="Main">
-          {NAV.map((n) => <a key={n.page} href={href(n.page)} className={route.page === n.page ? "on" : ""}>{n.label}</a>)}
+          {NAV.map((n) => <a key={n.page} href={href(n.page)} aria-current={route.page === n.page ? "page" : undefined} className={route.page === n.page ? "on" : ""}>{n.label}</a>)}
         </nav>
         <main className="main">
           {error && (

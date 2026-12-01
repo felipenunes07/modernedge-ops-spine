@@ -43,11 +43,21 @@ export function SourcePanel({ title, refs, onClose }: { title: string; refs: Ref
   useEffect(() => {
     setRecords(null); setError(null); setOpen(null);
     if (!refs.length) { setRecords([]); return; }
-    api.sources(refs.slice(0, 300)).then((r) => {
+    let active = true;
+    async function readBatches() {
+      const result: SourceRecord[] = [];
+      for (let i = 0; i < refs.length && active; i += 500) {
+        result.push(...await api.sources(refs.slice(i, i + 500)));
+      }
+      return result;
+    }
+    readBatches().then((r) => {
+      if (!active) return;
       const sorted = [...r].sort((a, b) => (a.source + a.ref).localeCompare(b.source + b.ref, undefined, { numeric: true }));
       setRecords(sorted);
       if (sorted.length === 1) setOpen(`${sorted[0].source}/${sorted[0].ref}`);
-    }, (e) => setError(String(e)));
+    }, (e) => { if (active) setError(String(e)); });
+    return () => { active = false; };
   }, [refs]);
 
   const groups = new Map<string, SourceRecord[]>();
@@ -59,12 +69,12 @@ export function SourcePanel({ title, refs, onClose }: { title: string; refs: Ref
       <>
         <div className="eyebrow">Where this figure comes from</div>
         <h2 style={{ marginTop: 2 }}>{title}</h2>
-        <div className="small muted" style={{ marginTop: 4 }}>{refs.length} source record{refs.length === 1 ? "" : "s"}{refs.length > 300 ? ", first 300 shown" : ""}, exactly as the system read them</div>
+        <div className="small muted" style={{ marginTop: 4 }}>{refs.length} source record{refs.length === 1 ? "" : "s"}, exactly as the system read them</div>
       </>
     }>
       {error && <div className="card load-error"><strong>Could not load the records.</strong><span className="muted">{error}</span></div>}
       {!records && !error && <div className="stack">{[0, 1, 2].map((i) => <div key={i} className="skeleton" style={{ height: 44 }} />)}</div>}
-      {refs.length === 0 && <p className="empty">This figure is zero: no record contributes to it.</p>}
+      {refs.length === 0 && <p className="empty">No contributing records are available for this selection.</p>}
       {[...groups.entries()].map(([source, list]) => (
         <section key={source} style={{ marginBottom: 16 }}>
           <div style={{ display: "flex", gap: 8, alignItems: "center", marginBottom: 8 }}>

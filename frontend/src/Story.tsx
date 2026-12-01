@@ -7,37 +7,21 @@ const n = (v: string | number | null | undefined) => Number(v ?? 0);
 
 export type HeroStat = { label: string; value: string; sub: string; tone?: "crit" | "warn" | "good"; refs: Ref[]; title: string };
 
-export function Hero({ month, headline, stats, onOpen }: { month: string; headline: string; stats: HeroStat[]; onOpen: OpenRefs }) {
-  const main = stats.slice(0, 4), minor = stats.slice(4);
-  return (
-    <section className="hero">
-      <div className="hero-top">
-        <div>
-          <div className="hero-eyebrow"><span className="live-dot" />Service month · {month}</div>
-          <h1 className="hero-title">{headline}</h1>
-        </div>
-      </div>
-      <div className="hero-stats">
-        {main.map((s) => (
-          <button key={s.label} className={`hero-stat ${s.tone ?? ""}`} onClick={() => onOpen(s.title, s.refs)}>
-            <span className="hs-label">{s.label}</span>
-            <span className="hs-value">{s.value}</span>
-            <span className="hs-sub">{s.sub}</span>
-          </button>
-        ))}
-      </div>
-      {minor.length > 0 && (
-        <div className="hero-minor">
-          {minor.map((s) => (
-            <button key={s.label} className={`hero-chip ${s.tone ?? ""}`} onClick={() => onOpen(s.title, s.refs)}>
-              <span className="hc-label">{s.label}</span><span className="hc-value">{s.value}</span><span className="hc-sub">{s.sub}</span>
-            </button>
-          ))}
-        </div>
-      )}
-      <div className="hero-hint"><Icon name="link" size={12} />Every figure opens the source records it was computed from</div>
-    </section>
-  );
+export function PortfolioHeader({ month, buildings, clients, stats, onOpen }: { month: string; buildings: number; clients: number; stats: HeroStat[]; onOpen: OpenRefs }) {
+  const icons = ["billing", "overview", "clock", "payroll"];
+  return <>
+    <header className="portfolio-banner">
+      <div className="period-label"><span /> Service month · {month || "Unavailable"}</div>
+      <h1>Portfolio overview</h1>
+      <p>{buildings} buildings <i /> {clients} clients</p>
+    </header>
+    <div className="portfolio-metrics">
+      {stats.map((s, i) => <button key={s.label} className={`portfolio-metric ${s.tone ?? ""}`} onClick={() => onOpen(s.title, s.refs)} title={`View sources for ${s.label}`}>
+        <span className="metric-top"><span className="metric-icon"><Icon name={icons[i]} size={16}/></span>{s.label}<span className="source-icon"><Icon name="link" size={13}/></span></span>
+        <strong>{s.value}</strong><small>{s.sub}</small>
+      </button>)}
+    </div>
+  </>;
 }
 
 type Step = { n: number; title: string; value: string; detail: string; tone?: "good" | "warn" | "crit"; foot: React.ReactNode; onClick: () => void };

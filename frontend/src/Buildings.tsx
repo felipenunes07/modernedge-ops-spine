@@ -17,25 +17,25 @@ const STATUS: Record<string, { label: string; tone: Tone }> = {
 function Header({ k, onOpen }: { k: KpiRow; onOpen: OpenRefs }) {
   const f = k.figures;
   const stat = (label: string, value: string, refKey: keyof KpiRow["refs"], tone?: string) => (
-    <button className="figure" style={{ textAlign: "left", margin: 0, padding: "6px 10px" }} onClick={() => onOpen(`${k.building}: ${label} ${value}`, k.refs[refKey] ?? [])}>
+    <button className="figure" style={{ textAlign: "left", margin: 0, padding: "6px 10px" }} onClick={() => onOpen(`${k.building}: ${label} ${value}`, refKey === "callout_shifts" ? [...(k.refs.callout_shifts ?? []), ...(k.refs.scheduled_shifts ?? [])] : k.refs[refKey] ?? [])}>
       <div className="xs muted strong">{label}</div>
       <div className={`strong tnum ${tone ?? ""}`} style={{ fontSize: 18 }}>{value}</div>
     </button>
   );
   return (
-    <Card>
-      <div style={{ display: "flex", justifyContent: "space-between", gap: 16, flexWrap: "wrap", alignItems: "flex-start" }}>
-        <div>
+    <Card className="building-header">
+      <div>
+        <div className="building-identity">
           <div className="eyebrow">{k.client}</div>
-          <h1 style={{ fontSize: 22 }}>{k.building}</h1>
+          <h1>{k.building}</h1>
           <div className="chips" style={{ marginTop: 8 }}>
             <Badge tone="neutral">{k.pricing === "COST_PLUS" ? "Cost plus" : "Fixed monthly fee"}</Badge>
-            <Badge tone={f.headcount_variance < 0 ? "crit" : "good"} icon={f.headcount_variance < 0 ? "alert" : "check"}>
+            <button className="post-source" title="View staffing records" onClick={() => onOpen(`${k.building} · staffing`, k.refs.headcount_variance ?? [])}><Badge tone={f.headcount_variance < 0 ? "crit" : "good"} icon={f.headcount_variance < 0 ? "alert" : "check"}>
               {f.active_headcount} of {f.contracted_headcount} posts staffed
-            </Badge>
+            </Badge></button>
           </div>
         </div>
-        <div style={{ display: "flex", gap: 4, flexWrap: "wrap" }}>
+        <div className="building-metrics">
           {stat("Revenue", money0(f.revenue), "revenue")}
           {stat("Labor", money0(f.labor_cost), "labor_cost")}
           {stat("Margin", pct(f.gross_margin_pct), "gross_margin", f.gross_margin_pct !== "" && Number(f.gross_margin_pct) < 0.05 ? "warn" : "")}
@@ -53,7 +53,10 @@ function Calendar({ days, day, shift, pick }: { days: DaySummary[]; day: string;
   const dates = [...new Set(days.map((d) => d.date))];
   const get = (d: string, s: string) => days.find((x) => x.date === d && x.shift === s);
   return (
-    <Card title="Coverage by shift" sub="People on post against contracted posts. Green is full, amber is one short, red is two or more short.">
+    <Card title="Coverage by shift" sub="Each cell shows people on post against contracted staffing."
+      actions={<select aria-label="Roster date" value={day} onChange={e => pick(e.target.value, shift)}>
+        {dates.map(d => <option key={d} value={d}>{shortDate(d)}</option>)}
+      </select>}>
       <div className="table-wrap">
         <div className="cal" style={{ gridTemplateColumns: `48px repeat(${dates.length}, minmax(30px, 1fr))`, minWidth: 48 + dates.length * 32 }}>
           <span />
@@ -64,7 +67,7 @@ function Calendar({ days, day, shift, pick }: { days: DaySummary[]; day: string;
                 const c = get(d, s);
                 const gap = c ? c.contracted - c.on_post : 0;
                 return (
-                  <button key={d} className={`cal-cell ${gap >= 2 ? "gap" : gap === 1 ? "short" : ""} ${d === day && s === shift ? "on" : ""}`}
+                  <button key={d} aria-label={`${shortDate(d)}, ${s.toLowerCase()} shift, ${c ? `${c.on_post} of ${c.contracted} on post` : "no data"}`} aria-pressed={d === day && s === shift} className={`cal-cell ${gap >= 2 ? "gap" : gap === 1 ? "short" : ""} ${d === day && s === shift ? "on" : ""}`}
                     onClick={() => pick(d, s)} title={c ? `${shortDate(d)} ${s.toLowerCase()}: ${c.on_post} on post of ${c.contracted}; ${c.absent} out; ${c.open_posts} unfilled` : ""}>
                     <span className="d">{Number(d.slice(8))}</span>
                     <span className="v">{c ? `${c.on_post}/${c.contracted}` : "-"}</span>
@@ -135,19 +138,28 @@ export function Buildings({ selected, select, onOpen, onJourney }: { selected: s
   const [shift, setShift] = useState<"DAY" | "NIGHT">("NIGHT");
   const [view, setView] = useState<ShiftView | null>(null);
   const [err, setErr] = useState<string | null>(null);
-  const building = selected ?? kpis.data?.buildings[0]?.building ?? null;
+  const building = kpis.data?.buildings.find(b => b.building === selected)?.building ?? kpis.data?.buildings[0]?.building ?? null;
 
   useEffect(() => {
     if (!building) return;
-    setErr(null);
+    let current = true;
+    setErr(null); setDay(""); setView(null); setDays([]);
     api.days(building).then((d) => {
+      if (!current) return;
       setDays(d);
       // open on the most eventful shift of the month, so the page starts on something worth seeing
       const worst = [...d].sort((a, b) => (b.contracted - b.on_post) - (a.contracted - a.on_post) || b.absent - a.absent)[0];
       if (worst) { setDay(worst.date); setShift(worst.shift as "DAY" | "NIGHT"); }
-    }, (e) => setErr(String(e)));
+    }, (e) => { if (current) setErr(String(e)); });
+    return () => { current = false; };
   }, [building]);
-  useEffect(() => { if (building && day) api.shift(building, day, shift).then(setView, (e) => setErr(String(e))); }, [building, day, shift]);
+  useEffect(() => {
+    if (!building || !day) return;
+    let current = true;
+    setView(null); setErr(null);
+    api.shift(building, day, shift).then(result => { if (current) setView(result); }, e => { if (current) setErr(String(e)); });
+    return () => { current = false; };
+  }, [building, day, shift]);
 
   const absenceIndex = useMemo(() => new Map((absences.data ?? []).filter((a: Absence) => a.employee_id && a.date).map((a) => [`${a.employee_id}|${a.date}`, a.id])), [absences.data]);
   const journeyFor = (emp: string | null) => {
@@ -159,9 +171,10 @@ export function Buildings({ selected, select, onOpen, onJourney }: { selected: s
     <Loadable state={kpis} what="buildings">
       {(d) => {
         const k = d.buildings.find((b) => b.building === building) ?? d.buildings[0];
+        if (!k) return <Card><p className="empty">No buildings in this service period.</p></Card>;
         return (
-          <div className="grid-1-3">
-            <nav className="rail" aria-label="Buildings">
+          <div className="grid-1-3 building-workspace">
+            <nav className="rail" aria-label="Buildings"><h2 className="rail-title">Buildings</h2>
               {d.buildings.map((b) => {
                 const f = b.figures;
                 const bad = f.headcount_variance < 0 || f.unbilled_coverage_count > 0;

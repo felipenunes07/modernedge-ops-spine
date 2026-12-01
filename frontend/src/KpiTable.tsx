@@ -24,7 +24,7 @@ const COLS: Col[] = [
 /** The same figures as output/kpis_by_building.csv, column for column; every cell opens its records. */
 export function KpiTable({ rows, onOpen }: { rows: KpiRow[]; onOpen: OpenRefs }) {
   return (
-    <Card flush title="KPIs by building" sub="The figures written to output/kpis_by_building.csv. Click any figure for the records it was computed from.">
+    <Card flush className="kpi-table" title="KPIs by building" sub="Select a value to inspect its contributing records.">
       <div className="table-wrap">
         <table className="t">
           <thead><tr><th>Building</th>{COLS.map((c) => <th key={c.key} className="r">{c.label}</th>)}</tr></thead>
@@ -37,7 +37,7 @@ export function KpiTable({ rows, onOpen }: { rows: KpiRow[]; onOpen: OpenRefs })
                   const flagged = c.flag?.(r.figures);
                   return (
                     <td key={c.key} className="r">
-                      <button className={`figure ${flagged ? "crit strong" : ""}`} onClick={() => onOpen(`${r.building}: ${c.label} ${c.fmt(v)}`, r.refs[c.key === "gross_margin_pct" ? "gross_margin" : c.key === "callout_rate" ? "callout_shifts" : c.key] ?? [])}>
+                      <button className={`figure ${flagged ? "crit strong" : ""}`} onClick={() => onOpen(`${r.building}: ${c.label} ${c.fmt(v)}`, c.key === "callout_rate" ? [...(r.refs.callout_shifts ?? []), ...(r.refs.scheduled_shifts ?? [])] : r.refs[c.key === "gross_margin_pct" ? "gross_margin" : c.key] ?? [])}>
                         {c.fmt(v)}
                       </button>
                     </td>

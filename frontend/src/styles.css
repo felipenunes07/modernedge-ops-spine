@@ -320,39 +320,6 @@ blockquote { margin: 6px 0; padding: 10px 14px; border-left: 3px solid var(--acc
 .side .btn.ghost { background: transparent; color: #c7d0dd; border-color: #26324a; }
 .side .btn.ghost:hover { border-color: #4f8ff0; color: #fff; }
 
-/* ---------- hero */
-.hero { position: relative; overflow: hidden; border-radius: 16px; padding: 26px 28px 20px; color: #fff;
-  background: radial-gradient(1200px 400px at 85% -20%, rgba(122, 92, 240, .55), transparent 60%),
-              radial-gradient(800px 300px at 0% 120%, rgba(79, 143, 240, .45), transparent 60%),
-              linear-gradient(135deg, #0b1220 0%, #12203a 55%, #1a2550 100%);
-  box-shadow: 0 18px 40px rgba(11, 18, 32, .28); }
-.hero::after { content: ""; position: absolute; inset: 0; pointer-events: none; opacity: .5;
-  background-image: linear-gradient(rgba(255, 255, 255, .04) 1px, transparent 1px), linear-gradient(90deg, rgba(255, 255, 255, .04) 1px, transparent 1px);
-  background-size: 32px 32px; mask-image: linear-gradient(180deg, #000, transparent 85%); }
-.hero > * { position: relative; z-index: 1; }
-.hero-eyebrow { display: inline-flex; align-items: center; gap: 8px; font-size: 12px; font-weight: 650; letter-spacing: .06em; text-transform: uppercase; color: #a9b8d6; }
-.live-dot { width: 8px; height: 8px; border-radius: 50%; background: #4ade80; box-shadow: 0 0 0 4px rgba(74, 222, 128, .18); }
-.hero-title { font-size: 26px; line-height: 1.25; font-weight: 750; letter-spacing: -0.02em; margin-top: 8px; max-width: 920px; color: #fff; }
-.hero-stats { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 12px; margin-top: 22px; }
-.hero-stat { text-align: left; display: flex; flex-direction: column; gap: 2px; padding: 14px 16px; border-radius: 12px; color: #fff;
-  background: rgba(255, 255, 255, .06); border: 1px solid rgba(255, 255, 255, .1); backdrop-filter: blur(6px); transition: background .15s, transform .15s, border-color .15s; }
-.hero-stat:hover { background: rgba(255, 255, 255, .11); border-color: rgba(255, 255, 255, .28); transform: translateY(-2px); }
-.hs-label { font-size: 12px; color: #a9b8d6; font-weight: 600; }
-.hs-value { font-size: 32px; font-weight: 800; letter-spacing: -0.03em; font-variant-numeric: tabular-nums; line-height: 1.15; }
-.hs-sub { font-size: 12px; color: #c3cde0; }
-.hero-stat.crit { border-color: rgba(242, 119, 108, .55); background: rgba(242, 119, 108, .12); }
-.hero-stat.crit .hs-value { color: #ffb4ab; }
-.hero-minor { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 12px; }
-.hero-chip { display: inline-flex; align-items: baseline; gap: 8px; padding: 7px 12px; border-radius: 999px; border: 1px solid rgba(255, 255, 255, .14); background: rgba(255, 255, 255, .05); color: #fff; font-size: 12px; }
-.hero-chip:hover { border-color: rgba(255, 255, 255, .35); }
-.hc-label { color: #a9b8d6; font-weight: 600; }
-.hc-value { font-weight: 750; font-size: 14px; font-variant-numeric: tabular-nums; }
-.hc-sub { color: #8f9dba; }
-.hero-chip.crit .hc-value { color: #ffb4ab; }
-.hero-chip.warn .hc-value { color: #ffd28a; }
-.hero-chip.good .hc-value { color: #86efac; }
-.hero-hint { margin-top: 14px; font-size: 11px; color: #8f9dba; display: flex; align-items: center; gap: 6px; }
-
 /* ---------- pipeline */
 .pipeline { list-style: none; margin: 0; padding: 0; display: grid; grid-template-columns: repeat(5, minmax(0, 1fr)); gap: 0; position: relative; }
 .pl-step { position: relative; display: flex; flex-direction: column; gap: 10px; padding: 0 10px; }
@@ -406,7 +373,6 @@ blockquote { margin: 6px 0; padding: 10px 14px; border-left: 3px solid var(--acc
 .section-head .sub { color: var(--muted); font-size: 12px; margin-top: 2px; }
 
 @media (max-width: 1100px) {
-  .hero-stats { grid-template-columns: repeat(2, minmax(0, 1fr)); }
   .pipeline { grid-template-columns: 1fr; gap: 10px; }
   .pl-step { padding: 0; }
   .pl-step:not(:last-child)::after { display: none; }
@@ -426,12 +392,6 @@ blockquote { margin: 6px 0; padding: 10px 14px; border-left: 3px solid var(--acc
   .topbar-mobile a.on { background: var(--accent-soft); color: var(--accent-ink); }
   .main { padding: 16px 16px 64px; }
   .money-row { grid-template-columns: 110px minmax(0, 1fr) 90px; }
-  .hero { padding: 20px 16px 16px; }
-  .hero-title { font-size: 20px; }
-  .hero-stats { gap: 8px; }
-  .hero-stat { padding: 12px; min-width: 0; }
-  .hs-value { font-size: 22px; }
-  .hero-chip { flex-wrap: wrap; }
   .tile-value { font-size: 22px; }
 }
 @media (prefers-reduced-motion: reduce) { * { transition: none !important; animation: none !important; } }

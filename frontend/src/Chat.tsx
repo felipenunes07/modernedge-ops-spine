@@ -4,13 +4,11 @@ import { Badge, Icon, OpenRefs, PageHead } from "./ui";
 
 type Turn = { q: string; a?: ChatAnswer; error?: string };
 
-const EXAMPLES: [string, string][] = [
-  ["overview", "Which building has the highest call-out rate, and how many call-outs drove it?"],
-  ["payroll", "Who covered Andre Hayes's shift on October 9, and was it billed?"],
-  ["billing", "Which coverage shifts at cost-plus buildings were never invoiced?"],
-  ["building", "Which buildings are below their contracted headcount, and by how much?"],
-  ["doc", "How much is overdue in receivables, and which invoices are oldest?"],
-  ["info", "What will the weather be at Halcyon Tower tomorrow?"],
+const EXAMPLES = [
+  ["clock", "Attendance", "Which building has the highest call-out rate, and how many shifts were affected?"],
+  ["billing", "Coverage billing", "Which filled coverage shifts are still waiting for an invoice?"],
+  ["building", "Staffing", "Which buildings are below their contracted headcount, and by how much?"],
+  ["doc", "Receivables", "How much is overdue, and which open invoices are oldest?"],
 ];
 
 export function Chat({ onOpen }: { onOpen: OpenRefs }) {
@@ -18,7 +16,7 @@ export function Chat({ onOpen }: { onOpen: OpenRefs }) {
   const [q, setQ] = useState("");
   const [busy, setBusy] = useState(false);
   const end = useRef<HTMLDivElement>(null);
-  useEffect(() => { end.current?.scrollIntoView({ behavior: "smooth", block: "end" }); }, [turns]);
+  useEffect(() => { if (turns.length) end.current?.scrollIntoView({ behavior: "smooth", block: "end" }); }, [turns]);
 
   const ask = async (question: string) => {
     if (!question.trim() || busy) return;
@@ -35,20 +33,27 @@ export function Chat({ onOpen }: { onOpen: OpenRefs }) {
     }
   };
 
+  const composer = (
+    <form className="ask-bar" onSubmit={(e) => { e.preventDefault(); ask(q); }}>
+        <input value={q} onChange={(e) => setQ(e.target.value)} placeholder="Ask about the portfolio…" disabled={busy} aria-label="Question" />
+        <button className="btn" disabled={busy || !q.trim()}>Ask <Icon name="arrow" size={14} /></button>
+      </form>
+  );
+
   return (
-    <div className="stack" style={{ maxWidth: 980 }}>
+    <div className="stack chat-workspace">
       <PageHead eyebrow="Grounded answers" title="Ask the data">
-        Answers come only from this run's records, through read-only queries, and cite the records they rest on.
-        If a cited record is missing, the answer is withheld.
+        Ask a question about this service period. Open the cited records to verify the answer.
       </PageHead>
+      {turns.length === 0 && composer}
       {turns.length === 0 && (
         <div className="suggest-grid">
-          {EXAMPLES.map(([icon, e]) => (
-            <button key={e} className="suggest" onClick={() => ask(e)} disabled={busy}><span className="muted"><Icon name={icon} /></span>{e}</button>
+          {EXAMPLES.map(([icon, label, e]) => (
+            <button key={e} className="suggest" onClick={() => ask(e)} disabled={busy}><span className="suggest-title"><Icon name={icon}/>{label}</span><span>{e}</span></button>
           ))}
         </div>
       )}
-      <div className="chat-log">
+      <div className="chat-log" aria-live="polite">
         {turns.map((t, i) => (
           <div key={i} className="stack" style={{ gap: 10 }}>
             <div className="bubble-q">{t.q}</div>
@@ -78,10 +83,7 @@ export function Chat({ onOpen }: { onOpen: OpenRefs }) {
         ))}
         <div ref={end} />
       </div>
-      <form className="ask-bar" onSubmit={(e) => { e.preventDefault(); ask(q); }}>
-        <input value={q} onChange={(e) => setQ(e.target.value)} placeholder="Ask about headcount, call-outs, coverage, revenue, margin, receivables…" disabled={busy} aria-label="Question" />
-        <button className="btn" disabled={busy || !q.trim()}><Icon name="spark" size={14} />Ask</button>
-      </form>
+      {turns.length > 0 && composer}
     </div>
   );
 }

@@ -1,4 +1,4 @@
-import { ReactNode, useEffect, useState } from "react";
+import { ReactNode, useEffect, useId, useRef, useState } from "react";
 import { Ref } from "./api";
 
 export type OpenRefs = (title: string, refs: Ref[]) => void;
@@ -145,22 +145,27 @@ export function useTip<T>() {
 }
 
 export function Drawer({ onClose, wide, head, children }: { onClose: () => void; wide?: boolean; head: ReactNode; children: ReactNode }) {
+  const dialog = useRef<HTMLDialogElement>(null);
+  const label = useId();
   useEffect(() => {
-    const onKey = (e: KeyboardEvent) => { if (e.key === "Escape") onClose(); };
-    window.addEventListener("keydown", onKey);
-    return () => window.removeEventListener("keydown", onKey);
-  }, [onClose]);
+    const node = dialog.current!;
+    const previous = document.activeElement;
+    node.showModal();
+    return () => {
+      node.close();
+      if (previous instanceof HTMLElement && previous.isConnected) previous.focus({ preventScroll: true });
+    };
+  }, []);
   return (
-    <>
-      <div className="scrim" onClick={onClose} />
-      <aside className={`drawer ${wide ? "wide" : ""}`} role="dialog" aria-modal="true">
+      <dialog ref={dialog} className={`drawer ${wide ? "wide" : ""}`} aria-labelledby={label}
+        onCancel={e => { e.preventDefault(); onClose(); }}
+        onClick={e => { if (e.target === e.currentTarget && e.clientX < e.currentTarget.getBoundingClientRect().left) onClose(); }}>
         <div className="drawer-head">
-          <div style={{ minWidth: 0 }}>{head}</div>
+          <div id={label} style={{ minWidth: 0 }}>{head}</div>
           <button className="btn ghost sm" onClick={onClose} aria-label="Close"><Icon name="x" size={14} /></button>
         </div>
         <div className="drawer-body">{children}</div>
-      </aside>
-    </>
+      </dialog>
   );
 }
 

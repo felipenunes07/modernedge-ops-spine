@@ -51,10 +51,11 @@ function Item({ a, onDone, onOpen, onJourney }: { a: Absence; onDone: () => void
             <div className="small">The rules propose <Code code={a.code} /> <span className="muted">{a.code ? CODE_LABEL[a.code] : ""}: {a.rule ?? "no rule applied"}</span></div>
             <div style={{ display: "flex", gap: 8, flexWrap: "wrap", alignItems: "center" }}>
               <select value={code} onChange={(e) => setCode(e.target.value)} aria-label="Payroll code">
+                {!a.code && <option value="">Select a payroll code</option>}
                 {CODES.map((c) => <option key={c} value={c}>{c} · {CODE_LABEL[c]}</option>)}
               </select>
-              <input placeholder={override ? "Why a different code (required)" : "Note for the audit log"} value={note} onChange={(e) => setNote(e.target.value)} style={{ flex: 1, minWidth: 220 }} />
-              <button className="btn" disabled={busy || !a.payroll_id || !a.date || (override && !note.trim())} onClick={() => decide("approve")}><Icon name="check" size={14} />Approve and write</button>
+              <input aria-label="Decision note" placeholder={override ? "Why a different code (required)" : "Note for the audit log"} value={note} onChange={(e) => setNote(e.target.value)} style={{ flex: 1, minWidth: 220 }} />
+              <button className="btn" disabled={busy || !code || !a.payroll_id || !a.date || (override && !note.trim())} onClick={() => decide("approve")}><Icon name="check" size={14} />Approve and write</button>
               <button className="btn ghost" disabled={busy} onClick={() => decide("reject")}>Reject</button>
             </div>
             {override && !note.trim() && <div className="xs warn">Choosing a code other than {a.code} needs a note saying why.</div>}
@@ -68,32 +69,38 @@ function Item({ a, onDone, onOpen, onJourney }: { a: Absence; onDone: () => void
 
 export function ReviewQueue({ onOpen, onJourney }: { onOpen: OpenRefs; onJourney: (id: number) => void }) {
   const state = useLoad(api.review);
+  const [section, setSection] = useState<"absences" | "exceptions">("absences");
   return (
     <Loadable state={state} what="the review queue">
       {(d) => (
         <div className="stack">
           <PageHead eyebrow="Human in the loop" title="Review queue">
-            Nothing here has been written to payroll. Each absence waits because the rules cannot decide it alone.
-            Approving writes it exactly once with the code you choose and records who decided and why.
+            Inspect the original message and proposed payroll code before recording a decision.
           </PageHead>
+          <nav className="analysis-nav" aria-label="Review category">
+            <button aria-pressed={section === "absences"} onClick={() => setSection("absences")}>Held absences <b>{d.absences.length}</b></button>
+            <button aria-pressed={section === "exceptions"} onClick={() => setSection("exceptions")}>Data exceptions <b>{d.low_confidence_exceptions.length}</b></button>
+          </nav>
+          {section === "absences" && <>
           {d.absences.length === 0 && <Card><p className="empty"><Icon name="check" /> Nothing is waiting for review.</p></Card>}
           <div className={d.absences.length > 1 ? "grid-2" : "stack"} style={d.absences.length > 1 ? undefined : { maxWidth: 760 }}>
             {d.absences.map((a) => <Item key={a.id} a={a} onDone={state.reload} onOpen={onOpen} onJourney={onJourney} />)}
           </div>
-          <Card flush title="Low-confidence records" sub={`${d.low_confidence_exceptions.length} records the system resolved with doubt, or could not resolve`}>
+          </>}
+          {section === "exceptions" && <Card flush title="Low-confidence records" sub={`${d.low_confidence_exceptions.length} records the system resolved with doubt, or could not resolve`}>
             <div className="table-wrap">
               <table className="t">
                 <thead><tr><th>Source</th><th>Record</th><th>Issue</th><th>Action taken</th><th className="r">Confidence</th></tr></thead>
                 <tbody>{d.low_confidence_exceptions.map((e) => (
                   <tr key={e.id}>
-                    <td className="small">{e.source}</td><td className="small mono">{e.record_ref}</td><td className="small">{e.issue}</td>
+                    <td className="small">{e.source}</td><td className="small mono"><button className="figure" onClick={() => onOpen(e.issue, [{ source: "exception", ref: `${e.source}|${e.record_ref}|${e.issue}`.slice(0, 400) }])}>{e.record_ref}</button></td><td className="small">{e.issue}</td>
                     <td className="small muted">{e.action_taken}</td>
                     <td className="r"><Badge tone={e.confidence < 0.3 ? "crit" : "warn"}>{(e.confidence * 100).toFixed(0)}%</Badge></td>
                   </tr>
                 ))}</tbody>
               </table>
             </div>
-          </Card>
+          </Card>}
         </div>
       )}
     </Loadable>

@@ -27,3 +27,7 @@
 Codex ran the application against the supplied sample with an empty extraction cache, a fresh Postgres database and an empty instance of the assessment payroll service. The pipeline made 75 live Anthropic extraction calls. All 52 decisions matched the reference by source, employee, date, code and disposition. Payroll confirmed 50 eight-hour submissions as POSTED, with matching IDs and zero duplicates. Two absences stayed in review. A second run reused the extraction cache and sent zero model requests and zero payroll submissions. The building KPI and AR aging CSVs and all 31 backup notes matched the reference outputs.
 
 The chatbot identified the largest filled coverage shift awaiting an invoice as P-1020-040 at $558.84. The coverage record confirmed the amount and the cited dispatch record opened successfully. Asked for the outdoor temperature at that building at a specific time, the chatbot reported that the records could not answer.
+
+## Interface design
+
+Codex implemented the React and TypeScript redesign, including building comparisons, review categories and keyboard navigation for source records. ImageGen produced the architectural illustration in the portfolio header. It represents no specific client property. Browser checks used the local application API for KPIs, source records, staffing and the review queue. The redesign check used a simulated chatbot reply to exercise its citation control. Live provider validation is documented above.

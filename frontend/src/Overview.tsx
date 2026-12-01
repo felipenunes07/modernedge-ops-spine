@@ -1,12 +1,13 @@
 import { useState, type ReactNode } from "react";
 import { Absence, ArBucket, api, KpiRow, Ref, RunInfo } from "./api";
+import { Comparison } from "./Comparison";
 import { KpiTable } from "./KpiTable";
-import { DailyChart, Featured, Hero, HeroStat, pickFeatured, Pipeline } from "./Story";
+import { DailyChart, Featured, PortfolioHeader, HeroStat, pickFeatured, Pipeline } from "./Story";
 import { Badge, Card, Code, CODE_LABEL, Icon, Meter, money, money0, moneyShort, OpenRefs, pct, SourcesLink, useTip } from "./ui";
 import { Loadable, useLoad } from "./useLoad";
 
 type Nav = { building: (name: string) => void; absences: (filter: { building?: string; date?: string }) => void; journey: (id: number) => void };
-type Alert = { tone: "crit" | "warn" | "info"; title: string; sub: string; refs: Ref[] };
+type Alert = { tone: "crit" | "warn" | "info"; title: string; sub: string; refs: Ref[]; destination?: { page: "buildings"; building: string } | { page: "billing" | "review" | "quality" } };
 
 const n = (v: string | number) => Number(v);
 const BUCKET_LABEL: Record<string, string> = { current: "Not yet due", "1_30": "1 to 30 days", "31_60": "31 to 60 days", "61_90": "61 to 90 days", over_90: "Over 90 days" };
@@ -15,15 +16,15 @@ function buildAlerts(rows: KpiRow[], ar: ArBucket[], run: RunInfo | null): Alert
   const out: Alert[] = [];
   for (const r of rows) {
     const f = r.figures;
-    if (f.headcount_variance < 0) out.push({ tone: "crit", title: `${r.building} is short ${-f.headcount_variance} post${f.headcount_variance < -1 ? "s" : ""}`, sub: `${f.active_headcount} permanent staff against ${f.contracted_headcount} contracted posts`, refs: r.refs.headcount_variance ?? [] });
-    if (f.unbilled_coverage_count > 0) out.push({ tone: "crit", title: `${money(f.unbilled_coverage_dollars)} of coverage never invoiced`, sub: `${r.building}: ${f.unbilled_coverage_count} covered shift${f.unbilled_coverage_count > 1 ? "s" : ""} missing from every invoice`, refs: r.refs.unbilled_coverage_count ?? [] });
-    if (n(f.fill_rate) < 0.8) out.push({ tone: "warn", title: `${r.building} left ${pct(1 - n(f.fill_rate), 0)} of open shifts unfilled`, sub: `Fill rate ${pct(f.fill_rate)} on dispatch postings`, refs: r.refs.fill_rate ?? [] });
-    if (f.gross_margin_pct && n(f.gross_margin_pct) < 0.05) out.push({ tone: "warn", title: `${r.building} earns a ${pct(f.gross_margin_pct)} gross margin`, sub: `${money0(f.revenue)} revenue against ${money0(f.labor_cost)} labor`, refs: r.refs.gross_margin ?? [] });
+    if (f.headcount_variance < 0) out.push({ tone: "crit", title: `${r.building} is short ${-f.headcount_variance} post${f.headcount_variance < -1 ? "s" : ""}`, sub: `${f.active_headcount} permanent staff against ${f.contracted_headcount} contracted posts`, destination: { page: "buildings", building: r.building }, refs: r.refs.headcount_variance ?? [] });
+    if (f.unbilled_coverage_count > 0) out.push({ tone: "crit", title: `${money(f.unbilled_coverage_dollars)} of coverage never invoiced`, sub: `${r.building}: ${f.unbilled_coverage_count} covered shift${f.unbilled_coverage_count > 1 ? "s" : ""} missing from every invoice`, destination: { page: "billing" }, refs: r.refs.unbilled_coverage_count ?? [] });
+    if (r.refs.fill_rate?.length && n(f.fill_rate) < 0.8) out.push({ tone: "warn", title: `${r.building} left ${pct(1 - n(f.fill_rate), 0)} of open shifts unfilled`, sub: `Fill rate ${pct(f.fill_rate)} on dispatch postings`, destination: { page: "buildings", building: r.building }, refs: r.refs.fill_rate ?? [] });
+    if (f.gross_margin_pct && n(f.gross_margin_pct) < 0.05) out.push({ tone: "warn", title: `${r.building} earns a ${pct(f.gross_margin_pct)} gross margin`, sub: `${money0(f.revenue)} revenue against ${money0(f.labor_cost)} labor`, destination: { page: "buildings", building: r.building }, refs: r.refs.gross_margin ?? [] });
   }
-  for (const t of run?.ties ?? []) if (!t.ok) out.push({ tone: t.exact ? "crit" : "warn", title: `${t.scope}: ledger wages differ from the roster by ${money0(Math.abs(n(t.diff)))}`, sub: `${t.left_label} ${money0(t.left)} vs ${t.right_label} ${money0(t.right)}`, refs: t.refs ?? [] });
+  for (const t of run?.ties ?? []) if (!t.ok) out.push({ tone: t.exact ? "crit" : "warn", title: `${t.scope}: ledger wages differ from the roster by ${money0(Math.abs(n(t.diff)))}`, sub: `${t.left_label} ${money0(t.left)} vs ${t.right_label} ${money0(t.right)}`, destination: { page: "quality" }, refs: t.refs ?? [] });
   const over90 = ar.find((b) => b.bucket === "over_90");
   if (over90 && over90.open_amount > 0) out.push({ tone: "warn", title: `${money(over90.open_amount)} receivable over 90 days`, sub: "Oldest open invoices across both legal entities", refs: over90.refs ?? [] });
-  if (run && run.summary.held > 0) out.push({ tone: "info", title: `${run.summary.held} absence${run.summary.held > 1 ? "s" : ""} waiting for a reviewer`, sub: "Held, not written to payroll, until a person decides", refs: [] });
+  if (run && run.summary.held > 0) out.push({ tone: "info", title: `${run.summary.held} absence${run.summary.held > 1 ? "s" : ""} waiting for a reviewer`, sub: "Held, not written to payroll, until a person decides", destination: { page: "review" }, refs: [] });
   const order = { crit: 0, warn: 1, info: 2 };
   return out.sort((a, b) => order[a.tone] - order[b.tone]);
 }
@@ -70,25 +71,29 @@ function MoneyFlow({ rows, onOpen, go }: { rows: KpiRow[]; onOpen: OpenRefs; go:
   );
 }
 
-function Attention({ alerts, onOpen, go }: { alerts: Alert[]; onOpen: OpenRefs; go: () => void }) {
+function Attention({ alerts, onOpen, go }: { alerts: Alert[]; onOpen: OpenRefs; go: Nav & { billing: () => void; review: () => void; quality: () => void } }) {
   const [all, setAll] = useState(false);
-  const shown = all ? alerts : alerts.slice(0, 6);
+  const shown = all ? alerts : alerts.slice(0, 3);
   return (
-    <Card title="Needs attention" sub={`${alerts.length} item${alerts.length === 1 ? "" : "s"}, most serious first`}>
+    <Card title="Needs attention" sub={`${alerts.length} flags across this service month`}>
       <ul className="alerts">
         {shown.map((a, i) => (
           <li key={i} className={`alert a-${a.tone}`}>
             <span className="alert-ico"><Icon name={a.tone === "info" ? "info" : "alert"} size={13} /></span>
             <div>
-              <div className="alert-title">{a.title}</div>
+              <div className="alert-title">{a.destination ? <button className="alert-action" onClick={() => {
+                const target = a.destination!;
+                if (target.page === "buildings") go.building(target.building);
+                else go[target.page]();
+              }}>{a.title}<Icon name="arrow" size={12}/></button> : a.title}</div>
               <div className="alert-sub">{a.sub}</div>
             </div>
-            {a.refs.length > 0 ? <SourcesLink title={a.title} refs={a.refs} onOpen={onOpen} /> : a.tone === "info" ? <button className="link small" onClick={go}>review</button> : null}
+            {a.refs.length > 0 ? <SourcesLink title={a.title} refs={a.refs} onOpen={onOpen} /> : null}
           </li>
         ))}
         {alerts.length === 0 && <li className="empty">Nothing needs attention.</li>}
       </ul>
-      {alerts.length > 6 && <button className="link small" style={{ marginTop: 8 }} onClick={() => setAll(!all)}>{all ? "Show the 6 most serious" : `Show all ${alerts.length}`}</button>}
+      {alerts.length > 3 && <button className="link small" style={{ marginTop: 8 }} onClick={() => setAll(!all)}>{all ? "Show fewer" : `Show all ${alerts.length}`}</button>}
     </Card>
   );
 }
@@ -210,6 +215,7 @@ function Receivables({ ar, onOpen }: { ar: ArBucket[]; onOpen: OpenRefs }) {
 }
 
 export function Overview({ run, onOpen, go }: { run: RunInfo | null; onOpen: OpenRefs; go: Nav & { review: () => void; billing: () => void; quality: () => void } }) {
+  const [section, setSection] = useState("Performance");
   const kpis = useLoad(api.kpis);
   const absences = useLoad(api.absences);
   const coverage = useLoad(api.coverage);
@@ -224,49 +230,43 @@ export function Overview({ run, onOpen, go }: { run: RunInfo | null; onOpen: Ope
         const sharedLabor = rows.some((r) => r.figures.labor_cost === "");
         const labor = sharedLabor && laborTie ? Number(laborTie.right) : sum("labor_cost");
         const margin = revenue - labor;
-        const marginText = sharedLabor && !laborTie ? "Pending allocation" : pct(revenue ? margin / revenue : 0);
+        const marginText = sharedLabor && !laborTie ? "Pending allocation" : revenue ? pct(margin / revenue) : "No revenue";
         const callouts = sum("callout_shifts"), scheduled = sum("scheduled_shifts");
-        const postings = rows.reduce((s, r) => s + (r.refs.fill_rate?.length ?? 0), 0);
-        const filled = rows.reduce((s, r) => s + n(r.figures.fill_rate) * (r.refs.fill_rate?.length ?? 0), 0);
-        const contracted = sum("contracted_headcount"), active = sum("active_headcount");
         const unbilled = sum("unbilled_coverage_dollars"), unbilledN = sum("unbilled_coverage_count");
-        const overdue = d.ar_aging.filter((b) => b.bucket !== "current");
-        const overdueAmt = overdue.reduce((s, b) => s + b.open_amount, 0);
         const alerts = buildAlerts(rows, d.ar_aging, run);
         const monthName = run ? new Date(`${run.period}-15T12:00`).toLocaleDateString("en-US", { month: "long", year: "numeric" }) : "";
         const stats: HeroStat[] = [
-          { label: "Revenue", value: money0(revenue), sub: `${rows.length} buildings, ${d.clients.length} clients`, title: `Revenue ${money(revenue)}`, refs: refs("revenue") },
+          { label: "Revenue", value: money0(revenue), sub: "Invoiced for the service month", title: `Revenue ${money(revenue)}`, refs: refs("revenue") },
           { label: "Gross margin", value: marginText, sub: sharedLabor && !laborTie ? "Shared ledger department" : `${money0(margin)} after ${money0(labor)} labor`, title: "Portfolio gross margin", refs: sharedLabor && laborTie ? [...refs("revenue"), ...laborTie.refs] : refs("gross_margin") },
-          { label: "Shifts lost to call-outs", value: String(callouts), sub: `${pct(scheduled ? callouts / scheduled : 0)} of ${scheduled} scheduled`, title: "Call-out shifts", refs: refs("callout_shifts") },
-          { label: "Coverage never invoiced", value: money0(unbilled), sub: `${unbilledN} covered shift${unbilledN === 1 ? "" : "s"} on no invoice`, tone: unbilledN > 0 ? "crit" : "good", title: "Unbilled coverage", refs: refs("unbilled_coverage_count") },
-          { label: "Staffed posts", value: `${active} / ${contracted}`, sub: active < contracted ? `${contracted - active} short` : "all staffed", tone: active < contracted ? "crit" : "good", title: "Staffed posts", refs: refs("headcount_variance") },
-          { label: "Fill rate", value: pct(postings ? filled / postings : 0, 0), sub: `${Math.round(filled)} of ${postings} open shifts`, tone: postings && filled / postings < 0.9 ? "warn" : "good", title: "Dispatch postings", refs: refs("fill_rate") },
-          { label: "Overdue receivables", value: money0(overdueAmt), sub: `${pct(overdueAmt / Math.max(1, d.ar_aging.reduce((s, b) => s + b.open_amount, 0)), 0)} of open AR`, tone: overdueAmt > 0 ? "warn" : undefined, title: "Overdue receivables", refs: overdue.flatMap((b) => b.refs ?? []) },
+          { label: "Call-out rate", value: scheduled ? pct(callouts / scheduled) : "No shifts", sub: `${callouts} of ${scheduled} scheduled shifts`, title: "Call-outs / scheduled shifts", refs: [...refs("callout_shifts"), ...refs("scheduled_shifts")] },
+          { label: "Unbilled coverage", value: money0(unbilled), sub: `${unbilledN} covered shift${unbilledN === 1 ? "" : "s"} awaiting billing`, tone: unbilledN ? "warn" : undefined, title: `Unbilled coverage · ${money(unbilled)}`, refs: refs("unbilled_coverage_count") },
         ];
-        const short = contracted - active;
-        const headline = `${money0(revenue)} earned. Portfolio margin ${marginText}. ${unbilledN ? `${money0(unbilled)} of coverage was never billed` : "All coverage was billed"}${short > 0 ? `, and ${short} contracted post${short > 1 ? "s are" : " is"} unstaffed.` : "."}`;
         return (
-          <div className="stack">
-            <Hero month={monthName} headline={headline} stats={stats} onOpen={onOpen} />
-
-            <Loadable state={absences} what="call-outs">{(list) => (
+          <div className="stack portfolio">
+            <PortfolioHeader month={monthName} buildings={rows.length} clients={d.clients.length} stats={stats} onOpen={onOpen} />
+            <nav className="analysis-nav" aria-label="Portfolio analysis">
+              {["Performance", "Workforce", "Financials", "Call-out journey", "All KPIs"].map(label =>
+                <button key={label} aria-pressed={section === label} onClick={() => setSection(label)}>{label}</button>)}
+            </nav>
+            {section === "Performance" && <div className="performance-grid">
+              <Comparison rows={rows} onOpen={onOpen} onBuilding={go.building} />
+              <Attention alerts={alerts} onOpen={onOpen} go={go} />
+            </div>}
+            {section === "Call-out journey" && <Loadable state={absences} what="call-outs">{(list) => (
               <Loadable state={coverage} what="coverage">{(cov) => {
                 const pick = pickFeatured(list, cov);
                 return (
                   <>
                     <Pipeline absences={list} coverage={cov} exceptions={run?.summary.exceptions ?? 0}
                       go={{ absences: () => go.absences({}), billing: go.billing, review: go.review, quality: go.quality }} />
-                    <div className="grid-3-1">
-                      {pick ? <Featured pick={pick} onJourney={go.journey} /> : <div />}
-                      <Attention alerts={alerts} onOpen={onOpen} go={go.review} />
-                    </div>
-                    <DailyChart absences={list} onDay={(date) => go.absences({ date })} />
+                    {pick && <Featured pick={pick} onJourney={go.journey} />}
                   </>
                 );
               }}</Loadable>
-            )}</Loadable>
+            )}</Loadable>}
 
-            <MoneyFlow rows={rows} onOpen={onOpen} go={go} />
+            {section === "Workforce" && <>
+            <Loadable state={absences} what="call-outs">{(list) => <DailyChart absences={list} onDay={(date) => go.absences({ date })} />}</Loadable>
 
             <div>
               <div className="section-head"><h2>Buildings</h2><div className="sub">Open a building for its shifts, people and coverage</div></div>
@@ -275,10 +275,6 @@ export function Overview({ run, onOpen, go }: { run: RunInfo | null; onOpen: Ope
 
             <Loadable state={absences} what="call-outs">{(list) => <CalloutHeatmap rows={rows} absences={list} go={go} />}</Loadable>
 
-            <KpiTable rows={rows} onOpen={onOpen} />
-
-            <div className="grid-2">
-              <Receivables ar={d.ar_aging} onOpen={onOpen} />
               <Card title="Payroll outcome" sub="Every call-out, coded under Article 14">
                 <Loadable state={absences} what="payroll">{(list) => {
                   const codes = new Map<string, number>();
@@ -301,7 +297,13 @@ export function Overview({ run, onOpen, go }: { run: RunInfo | null; onOpen: Ope
                   );
                 }}</Loadable>
               </Card>
-            </div>
+            </>}
+            {section === "All KPIs" && <KpiTable rows={rows} onOpen={onOpen} />}
+            {section === "Financials" && <>
+            <MoneyFlow rows={rows} onOpen={onOpen} go={go} />
+
+            <Receivables ar={d.ar_aging} onOpen={onOpen} />
+            </>}
           </div>
         );
       }}
