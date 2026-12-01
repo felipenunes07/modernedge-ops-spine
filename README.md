@@ -113,13 +113,22 @@ The KPI definitions in the package govern every figure. Where they and the data 
 
 ## Tests
 
+The full backend suite needs the original assessment data, an API snapshot from the same sample, and PostgreSQL. After the Compose pipeline has finished and the API is running, open a terminal at the **repository root**. Keep the same `DATA_DIR` setting you used to start the app. For example, if you extracted the package under `./package`, set `DATA_DIR=./package/ModernEdge_AI_Solutions_Engineer_Assessment/data` in the root `.env`. The default is `./data`.
+
+Create the host snapshot directory with `mkdir -p backend/.cache/raw` (macOS/Linux) or `New-Item -ItemType Directory -Force backend/.cache/raw` (PowerShell). Export the snapshot from the running app's named cache volume.
+
 ```
-cd backend
-pip install -r requirements.txt
-python -m pytest
-DATABASE_URL=postgresql://... python -m pytest tests/test_chat.py
-python -m scripts.verify_payroll_idempotency   # needs the mock systems running
+docker compose cp api:/cache/raw/api_snapshot.json ./backend/.cache/raw/api_snapshot.json
 ```
+
+Start a disposable PostgreSQL instance in a separate Compose project, then run the tests with the backend image. The test container mounts the checkout's backend, including the exported snapshot. The link from `/workspace/data` to `/data` gives the golden tests the package files from your configured `DATA_DIR`. The suite uses fixture model responses and fake payroll clients.
+
+```
+docker compose -p modernedge-tests up -d --wait db
+docker compose -p modernedge-tests run --build --rm --no-deps -e ANTHROPIC_API_KEY= -v ./backend:/workspace/backend:ro -w /workspace/backend api sh -ec 'ln -s /data /workspace/data && python -m pytest -q -rs -p no:cacheprovider'
+```
+
+Check the final pytest summary for **zero failures and zero skips**. `-rs` prints the reason for each skip. A missing sample or snapshot skips golden and pipeline coverage. A missing `DATABASE_URL` skips database-backed checks such as chat and review. When finished, remove the disposable test project and its volumes with `docker compose -p modernedge-tests down -v`.
 
 - **`test_golden.py`** runs the whole decision path on the sample data using fixed extractions. It checks all 52 absences (who, date, code, written or held), the KPI counts for every building, AR buckets, revenue and labor tie-outs, backup-note privacy and a renamed-location-codes variant. It is skipped when the sample data is absent.
 - **`test_absence_rules.py`** covers Article 14 edge cases.
@@ -127,7 +136,7 @@ python -m scripts.verify_payroll_idempotency   # needs the mock systems running
 - **`test_finance_reports.py`** covers the report parsers.
 - **`test_calculations.py`** covers billable amounts against the client's invoices, AR, dates and punches.
 - **`test_names.py`** covers name and building matching.
-- **`test_chat.py`** covers the chatbot's SQL and citation guardrails.
+- **`test_chat.py` and `test_chat_evidence.py`** check that every displayed fact belongs to a record retrieved for that question. They exercise the HTTP question and source endpoints, mismatched absence reasons, unrelated citations and monetary claims. The SDK exchange uses a local test transport.
 
 ## Decisions
 

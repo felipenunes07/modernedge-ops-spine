@@ -1,14 +1,8 @@
-"""Answer questions from the data only.
-
-The model gets one tool, a read-only SQL query over the run's tables, and must finish with a JSON
-answer that cites the (source, ref) records it used. The answer is then checked here: every citation
-must exist in source_record, and an answer with no valid citation is not presented as an answer.
-"""
+"""The model retrieves rows and selects fields. The server verifies and renders each fact."""
 
 import json
 import logging
 import re
-from decimal import Decimal
 from typing import Annotated
 
 import anthropic
@@ -16,7 +10,7 @@ import psycopg
 from pydantic import BaseModel, Field, StringConstraints, ValidationError, model_validator
 
 from .config import Settings
-from .chat_values import verified_money
+from .chat_answer import AnswerPlan, render_answer
 from .screen_lookup import run_record
 from .source_keys import RESOLVED_SOURCES
 
@@ -47,12 +41,6 @@ class Citation(BaseModel):
     ref: str
 
 
-class ChatAnswer(BaseModel):
-    answerable: bool = Field(description="False when the data cannot answer the question")
-    answer: str = Field(description="The answer in plain words, every figure taken from query results")
-    citations: list[Citation] = Field(description="source_record keys of the records the answer rests on")
-
-
 SYSTEM = """You answer questions about a building-services company's reporting-period operations and finances using
 ONLY the Postgres data you can query with the run_sql tool. Never use outside knowledge, never estimate, never
 invent a number, name or record. If the data cannot answer, say so and set answerable to false.
@@ -80,18 +68,30 @@ Tables (Postgres):
 - client(name, contractor, entity_code, buildings[], erp_customers[]): one record per client; cite source='contract',
   ref=a building name
 - department(code, building, entities[], gl_total): ledger departments
-- shift_roster(building, date, shift, contracted, employee_name, role, status, clock_in, clock_out, code, why,
+- shift_roster(building, date, shift, contracted, employee_id, employee_name, role, status, clock_in, clock_out, code, why,
   posting_id, refs jsonb): who was assigned, in, absent and covering per building, day and shift.
 - exception(source, record_ref, issue, action_taken, confidence)
 - source_record(source, ref, data jsonb): every input record as read.
 
-For monetary answers select the amount and its record identity in the SAME SQL row, e.g.
-SELECT 'invoice_line' AS source, ref, amount FROM invoice_line. For sums select the contributing
-{source, ref} objects as a JSON array named refs and the sum AS total_amount. For a building KPI
-select building, the monetary figure under its original field name, and its refs AS refs.
-Display USD amounts with a $ sign, in digits with cents, one item per line or table row.
-Use KPI figures from the kpi table rather than recomputing them. Keep answers short. Cite the specific
-records behind each figure (at most 15; for an aggregate, cite the kpi row's refs or the records summed)."""
+Every tool response numbers its rows. Answer by selecting only scalar fields that directly answer the
+question. Each fact contains the row number, the actual field name (a dotted path for JSON), and its
+value copied exactly as a string, with lowercase true/false for booleans. The server provides the
+labels, formatting and citations. Return facts=[] and answerable=false for an unsupported question.
+Select the user's language, en or pt. Keep the selection concise. Never infer a cause, an agreement
+or a person's intentions from a transaction. A missing invoice does not establish what the client decided.
+
+Use the original field names and the source identity from the same row. For instance SELECT
+'invoice_line' AS source, ref, amount FROM invoice_line, or SELECT source, ref, data FROM source_record
+and select data.reason. For an absence also select id, source, source_ref, date and employee_id.
+For coverage include posting_id. For a sum select sum(column) AS total_<column> and json_agg of
+the contributing {source,ref} pairs AS refs in the same row. Use record_count for a distinct record count.
+For official KPIs, select building, figures and refs from kpi and select a field such as figures.revenue.
+For roster facts include building, date, shift, employee_id or posting_id, and the roster row's refs.
+For a department total include code, gl_total and all contributing gl_line refs; for a client
+include name and the contract source and ref for one of its buildings. For AR buckets select bucket,
+open_amount and refs. For run history select a field of the supplied
+verified execution row, e.g. data.payroll.confirmed_posted. If a query lacks the identity or field
+you need, run a more specific query. A link is derived only from the verified field you select."""
 
 TOOL = {
     "name": "run_sql",
@@ -109,12 +109,13 @@ ANSWER_SCHEMA = {
     "type": "object",
     "properties": {
         "answerable": {"type": "boolean"},
-        "answer": {"type": "string"},
-        "citations": {"type": "array", "items": {
-            "type": "object", "properties": {"source": {"type": "string"}, "ref": {"type": "string"}},
-            "required": ["source", "ref"], "additionalProperties": False}},
+        "language": {"type": "string", "enum": ["en", "pt"]},
+        "facts": {"type": "array", "items": {
+            "type": "object", "properties": {"row": {"type": "integer"}, "field": {"type": "string"},
+                                            "value": {"type": "string"}},
+            "required": ["row", "field", "value"], "additionalProperties": False}},
     },
-    "required": ["answerable", "answer", "citations"],
+    "required": ["answerable", "language", "facts"],
     "additionalProperties": False,
 }
 
@@ -137,8 +138,7 @@ def run_sql(url: str, query: str) -> str:
     except psycopg.Error as e:
         return json.dumps({"error": str(e).splitlines()[0]})
     out = [dict(zip(cols, r)) for r in rows[:MAX_ROWS]]
-    return json.dumps({"rows": out, "truncated": len(rows) > MAX_ROWS},
-                      default=lambda o: float(o) if isinstance(o, Decimal) else str(o))
+    return json.dumps({"rows": out, "truncated": len(rows) > MAX_ROWS}, default=str)
 
 
 def verify_citations(url: str, cites: list[Citation], run_ref: str | None = None) -> tuple[list[dict], list[dict]]:
@@ -167,7 +167,7 @@ def ask(s: Settings, question: str, screen: ScreenContext | None = None) -> dict
         if selected := screen.scope.get("runs", {}).get("run_id"):
             observed_run = run_record(selected)
             if observed_run:
-                payload["verified_execution"] = observed_run
+                payload["verified_execution"] = {"row": 1, "values": observed_run}
     content = json.dumps(payload, ensure_ascii=False, default=str) if screen else question
     messages = [{"role": "user", "content": content}]
     instructions = SYSTEM
@@ -182,7 +182,7 @@ def ask(s: Settings, question: str, screen: ScreenContext | None = None) -> dict
         instructions += (" verified_execution is a server-retrieved audit record. You may use its measured facts "
                          "and cite its pipeline_run source and ref. Use run_sql for other facts.")
     queries = []
-    retrieved_rows = []
+    retrieved_rows = [observed_run] if observed_run else []
     for _ in range(MAX_TURNS):
         try:
             resp = client.beta.messages.create(
@@ -203,28 +203,32 @@ def ask(s: Settings, question: str, screen: ScreenContext | None = None) -> dict
                 if block.type == "tool_use":
                     query = (block.input or {}).get("query", "")
                     queries.append(query)
-                    result = run_sql(s.database_url, query)
-                    retrieved_rows.extend(json.loads(result).get("rows", []))
-                    results.append({"type": "tool_result", "tool_use_id": block.id, "content": result})
+                    result = json.loads(run_sql(s.database_url, query))
+                    if "rows" in result:
+                        numbered = []
+                        for row in result["rows"]:
+                            retrieved_rows.append(row)
+                            numbered.append({"row": len(retrieved_rows), "values": row})
+                        result["rows"] = numbered
+                    results.append({"type": "tool_result", "tool_use_id": block.id, "content": json.dumps(result)})
             messages.append({"role": "user", "content": results})
             continue
         text = next((b.text for b in resp.content if b.type == "text"), "")
         try:
-            ans = ChatAnswer.model_validate_json(text)
+            plan = AnswerPlan.model_validate_json(text)
         except ValidationError:
             return {"answerable": False, "answer": "The model's answer could not be validated.", "citations": [],
                     "rejected_citations": [], "queries": queries}
-        run_ref = observed_run["ref"] if observed_run else None
-        ok, bad = verify_citations(s.database_url, ans.citations, run_ref)
-        cited_run = run_ref and {"source": "pipeline_run", "ref": run_ref} in ok
-        if not ans.answerable or not ok or bad or not (retrieved_rows or cited_run):
-            return {"answerable": False, "answer": "The available records do not support a verified answer.",
+        answer = render_answer(s.database_url, plan, retrieved_rows, observed_run)
+        bad = []
+        if answer:
+            _, bad = verify_citations(s.database_url, [Citation(**item) for item in answer["citations"]],
+                                      observed_run["ref"] if observed_run else None)
+        if not answer or bad:
+            reason = ("Os registros consultados não sustentam uma resposta verificável." if plan.language == "pt"
+                      else "The retrieved records do not support a verified answer.")
+            return {"answerable": False, "answer": reason,
                     "citations": [], "rejected_citations": bad, "queries": queries}
-        values = verified_money(s.database_url, ans.answer, retrieved_rows, ok, question)
-        if values is None:
-            return {"answerable": False, "answer": "A reported amount could not be verified against its source records.",
-                    "citations": [], "rejected_citations": [], "queries": queries}
-        return {"answerable": True, "answer": ans.answer, "citations": ok, "verified_values": values, "rejected_citations": [],
-                "queries": queries}
+        return {**answer, "queries": queries}
     return {"answerable": False, "answer": "The question needed too many steps; try a narrower question.",
             "citations": [], "rejected_citations": [], "queries": queries}

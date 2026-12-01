@@ -97,7 +97,7 @@ These hold for any dataset with this structure. Each names the conflict or ambig
 
 - A review applies to the version displayed when the queue was opened. Publishing another run invalidates an open form. Decisions on the same employee's paid leave are serialized. Written commitments reserve the balance before additional absences are coded. An unknown opening entitlement holds a decision that depends on it.
 - A human rejection persists across reruns for the same source, date and employee. The scored payroll CSV uses `held_for_review` with the rejection reason. The application records the rejection separately from cases awaiting a decision.
-- In open-ended chat, financial figures must match a retrieved result and the underlying stored monetary field, sum of contributing records, or official building KPI. When the amount or attribution cannot be established, the assistant withholds the answer.
+- In open-ended chat, the model selects a field and its value from a numbered result retrieved for the question. The server rereads the source or business record, checks that field and renders the answer with its citations. A sum must reproduce from the contributing records. An official KPI must match its building and sources. If any selected fact cannot be verified, the assistant withholds the entire answer.
 
 ## Model reading
 
