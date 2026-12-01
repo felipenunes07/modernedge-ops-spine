@@ -48,11 +48,16 @@ services:
     ports: ["8000:8000"]
     depends_on:
       pipeline: { condition: service_completed_successfully }
+    healthcheck:
+      test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://localhost:8000/api/health')"]
+      interval: 2s
+      retries: 30
 
   web:
     build: ./frontend
     ports: ["3000:80"]
-    depends_on: [api]
+    depends_on:
+      api: { condition: service_healthy }
 
 volumes:
   pgdata:
