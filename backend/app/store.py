@@ -154,7 +154,7 @@ class Store:
                 cl.name, cl.contractor, cl.entity_code, cl.buildings, sorted(f"{e}/{n}" for e, n in cl.customers)])
         for d in r.departments.values():
             cur.execute("INSERT INTO department VALUES (%s,%s,%s,%s)", [d.code, d.building, sorted(d.entities), d.gl_total])
-        dept_building = {b.department: b.name for b in r.buildings.values() if b.department}
+        dept_building = {code: d.building for code, d in r.departments.items()}
         names = list(r.buildings)
         from .names import match_building
         cur.executemany("INSERT INTO invoice_line VALUES (%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s)", [

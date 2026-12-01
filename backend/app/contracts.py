@@ -13,6 +13,7 @@ from pathlib import Path
 from pypdf import PdfReader
 
 from .exceptions import ExceptionLog
+from .llm import ModelServiceUnavailable
 from .names import match_building
 
 
@@ -145,6 +146,8 @@ def agreement_from_model(path, text, client, contractor, template, log, reader) 
     """Schedule B in a wording the parser does not know: the model reads the rows, every one is reported."""
     try:
         extracted = reader.agreement(path, text)
+    except ModelServiceUnavailable:
+        raise
     except Exception as e:  # noqa: BLE001 - an unreadable agreement is an exception row, not a crash
         log.add(path.name, path.name, f"Schedule B could not be read by the model either: {e}", "agreement skipped", 0.0)
         return []
@@ -194,6 +197,8 @@ def parse_amendment(path: Path, text: str, terms: list[BuildingTerms], log: Exce
     if reader is not None:
         try:
             extracted = reader.amendment(path, text)
+        except ModelServiceUnavailable:
+            raise
         except Exception as e:  # noqa: BLE001 - an unreadable amendment is an exception row, not a crash
             log.add(path.name, path.name, f"amendment could not be read by the model: {e}",
                     "regex-read post changes applied; other clauses not applied", 0.3)

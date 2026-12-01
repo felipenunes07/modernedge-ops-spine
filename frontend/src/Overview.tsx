@@ -18,7 +18,7 @@ function buildAlerts(rows: KpiRow[], ar: ArBucket[], run: RunInfo | null): Alert
     if (f.headcount_variance < 0) out.push({ tone: "crit", title: `${r.building} is short ${-f.headcount_variance} post${f.headcount_variance < -1 ? "s" : ""}`, sub: `${f.active_headcount} permanent staff against ${f.contracted_headcount} contracted posts`, refs: r.refs.headcount_variance ?? [] });
     if (f.unbilled_coverage_count > 0) out.push({ tone: "crit", title: `${money(f.unbilled_coverage_dollars)} of coverage never invoiced`, sub: `${r.building}: ${f.unbilled_coverage_count} covered shift${f.unbilled_coverage_count > 1 ? "s" : ""} missing from every invoice`, refs: r.refs.unbilled_coverage_count ?? [] });
     if (n(f.fill_rate) < 0.8) out.push({ tone: "warn", title: `${r.building} left ${pct(1 - n(f.fill_rate), 0)} of open shifts unfilled`, sub: `Fill rate ${pct(f.fill_rate)} on dispatch postings`, refs: r.refs.fill_rate ?? [] });
-    if (n(f.gross_margin_pct) < 0.05) out.push({ tone: "warn", title: `${r.building} earns a ${pct(f.gross_margin_pct)} gross margin`, sub: `${money0(f.revenue)} revenue against ${money0(f.labor_cost)} labor`, refs: r.refs.gross_margin ?? [] });
+    if (f.gross_margin_pct && n(f.gross_margin_pct) < 0.05) out.push({ tone: "warn", title: `${r.building} earns a ${pct(f.gross_margin_pct)} gross margin`, sub: `${money0(f.revenue)} revenue against ${money0(f.labor_cost)} labor`, refs: r.refs.gross_margin ?? [] });
   }
   for (const t of run?.ties ?? []) if (!t.ok) out.push({ tone: t.exact ? "crit" : "warn", title: `${t.scope}: ledger wages differ from the roster by ${money0(Math.abs(n(t.diff)))}`, sub: `${t.left_label} ${money0(t.left)} vs ${t.right_label} ${money0(t.right)}`, refs: t.refs ?? [] });
   const over90 = ar.find((b) => b.bucket === "over_90");
@@ -45,7 +45,7 @@ function MoneyFlow({ rows, onOpen, go }: { rows: KpiRow[]; onOpen: OpenRefs; go:
                 <div className="mr-name">{r.building}</div>
                 <div className="mr-sub">{r.pricing === "COST_PLUS" ? "Cost plus" : "Fixed fee"} · {r.client}</div>
               </button>
-              <div className="tip-host" style={{ width: `${width}%` }}>
+              {f.labor_cost === "" ? <span className="muted small">Pending GL allocation</span> : <div className="tip-host" style={{ width: `${width}%` }}>
                 <div className="stackbar">
                   <span className="seg-labor" style={{ width: `${(labor / rev) * 100}%` }} {...bind(`${r.building}|labor`)} tabIndex={0} role="img" aria-label={`${r.building} labor cost ${money(labor)}`}
                     onClick={() => onOpen(`${r.building}: labor cost ${money(labor)}`, r.refs.labor_cost ?? [])} />
@@ -58,7 +58,7 @@ function MoneyFlow({ rows, onOpen, go }: { rows: KpiRow[]; onOpen: OpenRefs; go:
                       : <>Gross margin <b>{money(margin)}</b> <span className="tip-sub">({pct(f.gross_margin_pct)})</span></>}
                   </div>
                 )}
-              </div>
+              </div>}
               <button className="mr-total figure" onClick={() => onOpen(`${r.building}: revenue ${money(rev)}`, r.refs.revenue ?? [])}>
                 {money0(rev)}<small>{pct(f.gross_margin_pct)} margin</small>
               </button>
@@ -219,7 +219,12 @@ export function Overview({ run, onOpen, go }: { run: RunInfo | null; onOpen: Ope
         const rows = d.buildings;
         const sum = (k: keyof KpiRow["figures"]) => rows.reduce((s, r) => s + n(r.figures[k] as string | number), 0);
         const refs = (k: keyof KpiRow["refs"]) => rows.flatMap((r) => r.refs[k] ?? []);
-        const revenue = sum("revenue"), labor = sum("labor_cost"), margin = sum("gross_margin");
+        const revenue = sum("revenue");
+        const laborTie = run?.ties.find((t) => t.check === "labor cost");
+        const sharedLabor = rows.some((r) => r.figures.labor_cost === "");
+        const labor = sharedLabor && laborTie ? Number(laborTie.right) : sum("labor_cost");
+        const margin = revenue - labor;
+        const marginText = sharedLabor && !laborTie ? "Pending allocation" : pct(revenue ? margin / revenue : 0);
         const callouts = sum("callout_shifts"), scheduled = sum("scheduled_shifts");
         const postings = rows.reduce((s, r) => s + (r.refs.fill_rate?.length ?? 0), 0);
         const filled = rows.reduce((s, r) => s + n(r.figures.fill_rate) * (r.refs.fill_rate?.length ?? 0), 0);
@@ -231,7 +236,7 @@ export function Overview({ run, onOpen, go }: { run: RunInfo | null; onOpen: Ope
         const monthName = run ? new Date(`${run.period}-15T12:00`).toLocaleDateString("en-US", { month: "long", year: "numeric" }) : "";
         const stats: HeroStat[] = [
           { label: "Revenue", value: money0(revenue), sub: `${rows.length} buildings, ${d.clients.length} clients`, title: `Revenue ${money(revenue)}`, refs: refs("revenue") },
-          { label: "Gross margin", value: pct(revenue ? margin / revenue : 0), sub: `${money0(margin)} after ${money0(labor)} labor`, title: `Gross margin ${money(margin)}`, refs: refs("gross_margin") },
+          { label: "Gross margin", value: marginText, sub: sharedLabor && !laborTie ? "Shared ledger department" : `${money0(margin)} after ${money0(labor)} labor`, title: "Portfolio gross margin", refs: sharedLabor && laborTie ? [...refs("revenue"), ...laborTie.refs] : refs("gross_margin") },
           { label: "Shifts lost to call-outs", value: String(callouts), sub: `${pct(scheduled ? callouts / scheduled : 0)} of ${scheduled} scheduled`, title: "Call-out shifts", refs: refs("callout_shifts") },
           { label: "Coverage never invoiced", value: money0(unbilled), sub: `${unbilledN} covered shift${unbilledN === 1 ? "" : "s"} on no invoice`, tone: unbilledN > 0 ? "crit" : "good", title: "Unbilled coverage", refs: refs("unbilled_coverage_count") },
           { label: "Staffed posts", value: `${active} / ${contracted}`, sub: active < contracted ? `${contracted - active} short` : "all staffed", tone: active < contracted ? "crit" : "good", title: "Staffed posts", refs: refs("headcount_variance") },
@@ -239,7 +244,7 @@ export function Overview({ run, onOpen, go }: { run: RunInfo | null; onOpen: Ope
           { label: "Overdue receivables", value: money0(overdueAmt), sub: `${pct(overdueAmt / Math.max(1, d.ar_aging.reduce((s, b) => s + b.open_amount, 0)), 0)} of open AR`, tone: overdueAmt > 0 ? "warn" : undefined, title: "Overdue receivables", refs: overdue.flatMap((b) => b.refs ?? []) },
         ];
         const short = contracted - active;
-        const headline = `${money0(revenue)} earned at ${pct(revenue ? margin / revenue : 0)} margin. ${unbilledN ? `${money0(unbilled)} of coverage was never billed` : "All coverage was billed"}${short > 0 ? `, and ${short} contracted post${short > 1 ? "s are" : " is"} unstaffed.` : "."}`;
+        const headline = `${money0(revenue)} earned. Portfolio margin ${marginText}. ${unbilledN ? `${money0(unbilled)} of coverage was never billed` : "All coverage was billed"}${short > 0 ? `, and ${short} contracted post${short > 1 ? "s are" : " is"} unstaffed.` : "."}`;
         return (
           <div className="stack">
             <Hero month={monthName} headline={headline} stats={stats} onOpen={onOpen} />

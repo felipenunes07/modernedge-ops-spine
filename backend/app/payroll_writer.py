@@ -55,6 +55,10 @@ def event_key(ev: AbsenceEvent) -> str:
                        ev.employee.payroll_id if ev.employee else "")
 
 
+def matches_shift(row: dict, code: str) -> bool:
+    return row["code"] == code and row.get("hours") == 8
+
+
 class Audit:
     def __init__(self, path: Path, store=None):
         self.path = path
@@ -109,6 +113,39 @@ class PayrollWriter:
         except (ApiError, httpx.HTTPError) as e:  # payroll down while we look: never guess, hold
             self._hold(sub, f"payroll unavailable while checking for an existing submission: {e}")
 
+    def _resolve_existing(self, sub: Submission, existing: list[dict], code: str) -> bool:
+        """Return true when the existing payroll rows settle this decision or require review."""
+        ours = [s for s in existing if (s.get("note") or "").startswith(KEY_PREFIX)]
+        theirs = [s for s in existing if s not in ours]
+        if theirs:
+            # payroll already holds this absence from outside this system: adopt it, or leave it to a person
+            if len(theirs) > 1 or not matches_shift(theirs[0], code):
+                self._hold(sub, f"payroll already holds {', '.join(s['code'] for s in theirs)} for this employee and "
+                                f"date, entered outside this system with hours {[r.get('hours') for r in theirs]}; "
+                                f"expected {code} for 8 hours")
+                return True
+            sub.submission_id = theirs[0]["submission_id"]
+            self.audit.write("adopted_existing", key=sub.key, submission_id=sub.submission_id, code=code)
+            for s in ours:
+                if not self._void(s, "payroll already holds this absence"):
+                    self._hold(sub, f"could not void duplicate submission {s['submission_id']}")
+                    return True
+            return True
+        for s in [s for s in ours if not matches_shift(s, code)]:
+            if not self._void(s, f"superseded: expected {code} for 8 hours"):
+                self._hold(sub, f"could not void superseded submission {s['submission_id']} ({s['code']})")
+                return True
+        same = [s for s in ours if matches_shift(s, code)]
+        if same:
+            sub.submission_id = same[0]["submission_id"]
+            for extra in same[1:]:
+                if not self._void(extra, "duplicate submission"):
+                    self._hold(sub, f"could not void duplicate submission {extra['submission_id']}")
+                    return True
+            self.audit.write("exists", key=sub.key, submission_id=sub.submission_id, code=code)
+            return True
+        return False
+
     def _write(self, sub: Submission) -> None:
         ev = sub.event
         emp_id, d = ev.employee.payroll_id, ev.date.isoformat()
@@ -117,30 +154,7 @@ class PayrollWriter:
                 "note": f"{sub.key} {ev.message.source} {ev.message.ref} | received {ev.received_at:%m/%d %H:%M} | "
                         f"{ev.coded.rule}"}
 
-        existing = self._live(emp_id, d)
-        ours = [s for s in existing if (s.get("note") or "").startswith(KEY_PREFIX)]
-        theirs = [s for s in existing if s not in ours]
-        if theirs:
-            # payroll already holds this absence from outside this system: adopt it, or leave it to a person
-            if len(theirs) > 1 or theirs[0]["code"] != code:
-                self._hold(sub, f"payroll already holds {', '.join(s['code'] for s in theirs)} for this employee and "
-                                f"date, entered outside this system; computed code is {code}")
-                return
-            sub.submission_id = theirs[0]["submission_id"]
-            self.audit.write("adopted_existing", key=sub.key, submission_id=sub.submission_id, code=code)
-            for s in ours:
-                self._void(s, "payroll already holds this absence")
-            return
-        for s in [s for s in ours if s["code"] != code]:
-            if not self._void(s, f"superseded: code is now {code}"):
-                self._hold(sub, f"could not void superseded submission {s['submission_id']} ({s['code']})")
-                return
-        same = [s for s in ours if s["code"] == code]
-        if same:
-            sub.submission_id = same[0]["submission_id"]
-            for extra in same[1:]:
-                self._void(extra, "duplicate submission")
-            self.audit.write("exists", key=sub.key, submission_id=sub.submission_id, code=code)
+        if self._resolve_existing(sub, self._live(emp_id, d), code):
             return
 
         if self.dry_run:
@@ -164,10 +178,9 @@ class PayrollWriter:
                 return
             # the write may have happened anyway: look before posting again
             time.sleep(min(1.5 * attempt, 6))
-            found = [s for s in self._live(emp_id, d) if s["code"] == code]
-            if found:
-                sub.submission_id = found[0]["submission_id"]
-                self.audit.write("recovered_after_error", key=sub.key, submission_id=sub.submission_id)
+            if self._resolve_existing(sub, self._live(emp_id, d), code):
+                if sub.submission_id:
+                    self.audit.write("recovered_after_error", key=sub.key, submission_id=sub.submission_id)
                 return
         self._hold(sub, "payroll unavailable after 8 attempts")
 
@@ -195,7 +208,7 @@ class PayrollWriter:
                 continue
             if s["submission_id"] == owner.submission_id:
                 continue
-            if not owner.submission_id and s["code"] == owner.event.coded.code:
+            if not owner.submission_id and matches_shift(s, owner.event.coded.code):
                 owner.submission_id = s["submission_id"]
                 continue
             self._void(s, "reconciliation: duplicate of the submission of record for this absence")

@@ -36,7 +36,7 @@ class Message:
 @dataclass
 class AbsenceEvent:
     message: Message
-    extraction: CalloutExtraction
+    extraction: CalloutExtraction | None
     employee: Employee | None
     date: date | None
     shift: str | None
@@ -330,7 +330,7 @@ def attach_confirmations(events: list[AbsenceEvent], log: ExceptionLog) -> list[
     """'Called back to confirm the call-out from earlier' names no day: it belongs to that earlier report."""
     out = []
     for ev in sorted(events, key=lambda e: e.message.posted_at):
-        if ev.date is None and ev.extraction.is_repeat_of_earlier_report and ev.employee:
+        if ev.date is None and ev.employee and ev.extraction and ev.extraction.is_repeat_of_earlier_report:
             prior = [p for p in out if p.employee is ev.employee and p.date
                      and timedelta(0) <= ev.message.posted_at - p.message.posted_at <= timedelta(days=2)]
             if prior:

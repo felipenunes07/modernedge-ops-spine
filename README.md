@@ -19,6 +19,8 @@ The `pipeline` service runs once and writes `./output`. Then the interface is at
 | `PAYROLL_MODE` | `live` | `dry-run` decides everything and writes nothing to payroll |
 | `PERIOD` | derived from the time clock | Reporting month, `YYYY-MM` |
 
+A fresh extraction needs a working model key. A missing credential or failed provider request stops the pipeline before payroll writes and output publication. An individual message that the model declines or cannot validate goes to review with its source reference.
+
 A run reads every input fresh. Running it again converges: it writes nothing new to payroll, and it rebuilds `./output` and the database from the sources.
 
 ## Outputs
@@ -54,7 +56,7 @@ data/ files ─┐                          ┌─ output/*.csv, notes, decision
 - **`coverage.py` and `kpis.py`** handle coverage, overtime, billable amounts, invoice matching, the KPIs and AR aging.
 - **`store.py`, `api.py` and `chat.py`** cover Postgres, the HTTP API and the chatbot.
 
-`frontend/` is React and TypeScript. It has six views: KPI panel and tie-outs, building view, payroll decisions, review queue, chatbot and exceptions. Every figure opens the source records it was computed from.
+`frontend/` is React and TypeScript. It has seven views covering KPIs and tie-outs, buildings, payroll decisions, coverage billing, the review queue, the chatbot and data quality. Every figure opens the source records it was computed from.
 
 **Traceability.** Every input record is stored in `source_record(source, ref, data)`: roster row, punch, call-out, chat message, model extraction, dispatch posting, invoice line, GL line, AR document and contract building. Each KPI figure, roster line and chatbot answer carries the `(source, ref)` keys behind it.
 
@@ -102,7 +104,7 @@ The KPI definitions in the package govern every figure. Where they and the data 
 ```
 cd backend
 pip install -r requirements.txt
-python -m pytest                          # 64 tests
+python -m pytest
 DATABASE_URL=postgresql://... python -m pytest tests/test_chat.py
 python -m scripts.verify_payroll_idempotency   # needs the mock systems running
 ```
@@ -121,9 +123,9 @@ Every interpretation call and its reason is in [`backend/docs/decisions.md`](bac
 
 ## Deferred and known limits
 
-- **Time zones.** Time-clock offsets are converted to America/New_York. Every sample site is in New York; a site in another zone would need its dispatch time zone applied to punches.
+- **Time zones.** Time-clock punches with an offset use the dispatch site's time zone. Sites without a known zone use America/New_York.
 - **Amendments.** Pricing amendments are extracted by the model and applied by effective date. Only post-count amendments occur in the sample, so the pricing path is untested on real data.
-- **Shared ledger departments.** A department shared by two buildings is flagged, but its labor cost is not split, because the KPI definitions give no allocation rule.
+- **Shared ledger departments.** The GL retains the total for each department. When several buildings share one, their labor and margin fields stay blank until the allocation is known. Each affected GL line appears in the exceptions file.
 - **Labor variance found by the tie-out.** Meridian Plaza's GL wages run about 11% above the roster estimate, and Meridian One's about 2% below. The weekly pattern suggests wages for the employee who transferred on 10/19 stayed on the old department. Labor cost follows the GL as the KPI definition requires; the variance is reported, not corrected.
 - **Interface access.** The interface has no login. The review queue's approve button writes to payroll, so it should sit behind authentication before anyone outside the team can reach it.
 - **Chatbot scope.** The chatbot answers from one run's tables. It does not compare months.

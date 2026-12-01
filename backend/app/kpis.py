@@ -11,7 +11,7 @@ from .coverage import Coverage, cents
 from .exceptions import ExceptionLog
 from .finance_reports import ArDoc, GlLine, InvoiceLine
 from .names import match_building
-from .resolve import Building, Employee
+from .resolve import Building, Employee, buildings_by_department
 
 ZERO = Decimal(0)
 
@@ -36,6 +36,7 @@ class BuildingKpi:
     overtime_hours: Decimal = ZERO
     overtime_dollars: Decimal = ZERO
     revenue: Decimal = ZERO
+    labor_allocated: bool = True
     labor_cost: Decimal = ZERO
     unbilled_coverage_count: int = 0
     unbilled_coverage_dollars: Decimal = ZERO
@@ -77,9 +78,9 @@ class BuildingKpi:
             "overtime_hours": f"{self.overtime_hours:.2f}",
             "overtime_dollars": r2(self.overtime_dollars),
             "revenue": r2(self.revenue),
-            "labor_cost": r2(self.labor_cost),
-            "gross_margin": r2(self.gross_margin),
-            "gross_margin_pct": r4(self.gross_margin_pct),
+            "labor_cost": r2(self.labor_cost) if self.labor_allocated else "",
+            "gross_margin": r2(self.gross_margin) if self.labor_allocated else "",
+            "gross_margin_pct": r4(self.gross_margin_pct) if self.labor_allocated else "",
             "unbilled_coverage_count": self.unbilled_coverage_count,
             "unbilled_coverage_dollars": r2(self.unbilled_coverage_dollars),
         }
@@ -174,10 +175,18 @@ def compute_kpis(buildings: dict[str, Building], emps: dict[str, Employee], even
         k[b].revenue += l.amount
         k[b].refs["revenue"].append(l.ref)
 
-    dept_building = {b.department: b.name for b in buildings.values() if b.department}
+    sites_by_dept = buildings_by_department(buildings)
     for g in gl:
-        b = dept_building.get(g.dept)
-        if b:
+        sites = sites_by_dept.get(g.dept, [])
+        if len(sites) > 1:
+            for site in sites:
+                k[site].labor_allocated = False
+                k[site].refs["labor_cost"].append(g.ref)
+            log.add(f"{g.entity}/GL_LABOR", g.ref,
+                    f"department {g.dept} serves {', '.join(sorted(sites))}",
+                    f"{g.amount} retained in GL pending allocation; building margins withheld", 0.0)
+        elif sites:
+            b = sites[0]
             k[b].labor_cost += g.amount
             k[b].refs["labor_cost"].append(g.ref)
         else:

@@ -280,11 +280,18 @@ def resolve_clients(buildings: dict[str, "Building"], entities: list[dict], cust
     return clients
 
 
-def resolve_departments(buildings: dict[str, "Building"], gl_lines: list, roster: list) -> dict[str, Department]:
-    depts: dict[str, Department] = {}
+def buildings_by_department(buildings):
+    sites = defaultdict(list)
     for b in buildings.values():
         if b.department:
-            depts.setdefault(b.department, Department(b.department, b.name))
+            sites[b.department].append(b.name)
+    return sites
+
+
+def resolve_departments(buildings: dict[str, "Building"], gl_lines: list, roster: list) -> dict[str, Department]:
+    depts: dict[str, Department] = {}
+    for code, sites in buildings_by_department(buildings).items():
+        depts[code] = Department(code, sites[0] if len(sites) == 1 else None)
     for r in roster:
         depts.setdefault(r.department, Department(r.department, None))
     for g in gl_lines:

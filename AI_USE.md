@@ -6,6 +6,7 @@
 
 - **Coding assistant.** Claude Code (model Claude Opus 5.5) wrote most of the code, tests and documents in this repository, working from my instructions in one long session. The commit history shows the order of the work.
 - **Independent reviews.** I had separate AI reviewers read the code against the package spec. One audit gave 20 findings. A two-axis review (spec and code standards) gave 21 more. Each finding was accepted, fixed with a failing-first test, or declined with a reason. The reasons are in the decisions log.
+- **Codex.** Codex reviewed the backend against the brief, reproduced payroll, cost allocation and chatbot defects, implemented the fixes and added regression tests. It also exercised the missing-key startup path and the payroll retry path on isolated local services.
 - **Inside the product.** At runtime the system calls Claude for three reading tasks:
   - reading call-out messages, many of them in Spanish, Albanian or Serbian;
   - reading the scanned Personnel Action Forms;
@@ -23,5 +24,5 @@
 
 ## Not verified at the time of writing
 
-- **Model extraction of the real messages.** Fill this in once it has run with an API key: compare `output/payroll_submissions.csv` with `backend/tests/golden/expected_absences.csv`.
+- **Model extraction of the real messages.** A fresh provider-backed run is still pending. Its decisions can be checked by comparing `output/payroll_submissions.csv` with `backend/tests/golden/expected_absences.csv`, mapping payroll IDs to HR IDs first.
 - **Chatbot answers on the real data.** These need the API key too.

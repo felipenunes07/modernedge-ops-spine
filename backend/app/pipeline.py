@@ -26,7 +26,7 @@ from .extraction import LlmReader
 from .finance_reports import (ar_record_count, parse_ar_open, parse_gl_labor, parse_invoice_register,
                               register_total)
 from .kpis import BUCKETS, KPI_COLUMNS, ar_aging, compute_kpis
-from .llm import Llm, LlmUnavailable
+from .llm import Llm, LlmUnavailable, ModelServiceUnavailable
 from .names import match_building
 from .payroll_writer import Audit, PayrollWriter, Submission, event_key
 from .resolve import build_employees, resolve_clients, resolve_departments, match_badges, match_payroll, match_workers, resolve_buildings
@@ -211,6 +211,8 @@ def process(s: Settings, snap: ApiSnapshot, reader, payroll, store=None) -> RunR
     for path in sorted((s.data_dir / "hr" / "personnel_action_forms").glob("*.pdf")):
         try:
             pafs.append((path.name, reader.paf(path)))
+        except ModelServiceUnavailable:
+            raise
         except LlmUnavailable as e:
             xlog.add(f"personnel_action_forms/{path.name}", path.name, f"scanned form could not be read: {e}",
                      "form not applied; roster used as is", 0.0)
@@ -276,8 +278,12 @@ def process(s: Settings, snap: ApiSnapshot, reader, payroll, store=None) -> RunR
     for m in messages:
         try:
             x = reader.callout(m)
+        except ModelServiceUnavailable:
+            raise
         except LlmUnavailable as e:
-            xlog.add(m.source, m.ref, f"message could not be read: {e}", "not processed; needs manual entry", 0.0)
+            events.append(co.AbsenceEvent(message=m, extraction=None, employee=None, date=None, shift=None,
+                                          kind=None, received_at=m.received_at, confidence=0.0,
+                                          hold_reasons=[f"message could not be read: {e}"]))
             continue
         ev = co.interpret(m, x, emps, buildings, postings_idx, s.review_threshold)
         if ev is None:

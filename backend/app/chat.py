@@ -32,7 +32,7 @@ class ChatAnswer(BaseModel):
     citations: list[Citation] = Field(description="source_record keys of the records the answer rests on")
 
 
-SYSTEM = """You answer questions about a building-services company's October operations and finances using
+SYSTEM = """You answer questions about a building-services company's reporting-period operations and finances using
 ONLY the Postgres data you can query with the run_sql tool. Never use outside knowledge, never estimate, never
 invent a number, name or record. If the data cannot answer, say so and set answerable to false.
 
@@ -134,6 +134,7 @@ def ask(s: Settings, question: str) -> dict:
     client = anthropic.Anthropic(api_key=s.anthropic_api_key, max_retries=3)
     messages = [{"role": "user", "content": question}]
     queries = []
+    retrieved_rows = False
     for _ in range(MAX_TURNS):
         try:
             resp = client.beta.messages.create(
@@ -154,7 +155,9 @@ def ask(s: Settings, question: str) -> dict:
                 if block.type == "tool_use":
                     query = (block.input or {}).get("query", "")
                     queries.append(query)
-                    results.append({"type": "tool_result", "tool_use_id": block.id, "content": run_sql(s.database_url, query)})
+                    result = run_sql(s.database_url, query)
+                    retrieved_rows = retrieved_rows or bool(json.loads(result).get("rows"))
+                    results.append({"type": "tool_result", "tool_use_id": block.id, "content": result})
             messages.append({"role": "user", "content": results})
             continue
         text = next((b.text for b in resp.content if b.type == "text"), "")
@@ -164,13 +167,10 @@ def ask(s: Settings, question: str) -> dict:
             return {"answerable": False, "answer": "The model's answer could not be validated.", "citations": [],
                     "rejected_citations": [], "queries": queries}
         ok, bad = verify_citations(s.database_url, ans.citations)
-        answer = ans.answer
-        answerable = ans.answerable
-        if answerable and not ok:
-            answerable = False
-            answer = "No answer is shown because it could not be tied to any source record. " \
-                     f"(The model's draft was: {answer})"
-        return {"answerable": answerable, "answer": answer, "citations": ok, "rejected_citations": bad,
+        if not ans.answerable or not ok or bad or not retrieved_rows:
+            return {"answerable": False, "answer": "The available records do not support a verified answer.",
+                    "citations": [], "rejected_citations": bad, "queries": queries}
+        return {"answerable": True, "answer": ans.answer, "citations": ok, "rejected_citations": [],
                 "queries": queries}
     return {"answerable": False, "answer": "The question needed too many steps; try a narrower question.",
             "citations": [], "rejected_citations": [], "queries": queries}

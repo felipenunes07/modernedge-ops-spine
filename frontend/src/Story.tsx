@@ -156,7 +156,10 @@ export function DailyChart({ absences, onDay }: { absences: Absence[]; onDay: (d
 
 export function pickFeatured(absences: Absence[], coverage: Coverage[]): { a: Absence; c?: Coverage } | null {
   const written = absences.filter((a) => a.decision === "written" && a.building && a.date);
-  const covered = (a: Absence) => coverage.find((c) => c.building === a.building && c.date === a.date && c.status === "FILLED" && c.invoice_ref);
+  const covered = (a: Absence) => coverage.find((c) =>
+    c.status === "FILLED" && c.reason === "CALLOUT" && c.invoice_ref &&
+    c.building === a.building && c.date === a.date &&
+    (c.posting_id === a.posting_id || (a.employee_id !== null && c.absent_employee_id === a.employee_id)));
   const best = written.find((a) => a.code === "SKP" && a.source === "area_manager_chat" && covered(a))
     ?? written.find((a) => covered(a)) ?? written[0];
   return best ? { a: best, c: covered(best) } : null;

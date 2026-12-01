@@ -39,7 +39,7 @@ export function Chat({ onOpen }: { onOpen: OpenRefs }) {
     <div className="stack" style={{ maxWidth: 980 }}>
       <PageHead eyebrow="Grounded answers" title="Ask the data">
         Answers come only from this run's records, through read-only queries, and cite the records they rest on.
-        A citation that does not exist is dropped, and when the data cannot answer, the answer says so.
+        If a cited record is missing, the answer is withheld.
       </PageHead>
       {turns.length === 0 && (
         <div className="suggest-grid">

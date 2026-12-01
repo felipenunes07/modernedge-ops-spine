@@ -5,11 +5,13 @@ These hold for any dataset with this structure. Each names the conflict or ambig
 ### Identity and buildings
 - **Building names.** Every output uses the Schedule B name. Other sources spell buildings with abbreviations, numerals and partial names; they are matched to it by token sets after expanding abbreviations. An alias that fits two buildings (a shared first word) is not matched. Why: the KPI definitions require the Schedule B name, and a wrong match silently moves money between buildings.
 - **HR location codes** carry no building name in the roster. Each code is mapped by weighted evidence: the code with a name in a Personnel Action Form, the labor budget's building for the code's employees, and where those employees punch. A split vote is reported. Why: no single source is complete, and the budget is stale.
-- **Departments.** A building's ledger department comes from the finance site map, and from the HR roster when the site map has no entry. Why: the GL is keyed by department only.
+- **Departments.** A building's ledger department comes from the finance site map, and from the HR roster when the site map has no entry. The GL identifies the department. When several buildings share it, its lines stay at department level. Labor cost and gross margin stay blank for those buildings until an allocation is available. The portfolio includes the GL cost once.
 - **Employees across systems.** HR id is the anchor. Payroll ids, badge numbers and dispatch `hr_employee_no` are accepted only when the name agrees; otherwise the record is matched by a unique full name or flagged. Why: login records are typed by hand and HR numbers on them can be wrong.
 - **Home building over time.** The roster's home location, overridden by a Personnel Action Form only when all three approvals are signed, from its effective date. Before that date the form's "From" building applies. A form missing an approval has no effect, even if the chat says the move happened. Why: KPI definitions, "Home building".
 
 ### Call-outs
+
+- **Model availability.** A missing key for an uncached input or a provider request failure stops the run before payroll writes and publication. A single message declined by the model or still invalid after retries stays in review with its original source reference.
 - **The model extracts, code decides.** The model reads each message (Spanish, Albanian, Serbian, voicemail transcripts) into a validated schema: who, which days as `TODAY`/`TOMORROW`/weekday/date, absence type, building, shift, any contact time the message states. Dates, identity, notice, entitlement and codes are deterministic code. Why: the brief requires deterministic rules, and the model must not invent a date.
 - **When notice was received.** A phone call: the time reception logged it. A voicemail: the phone system's `VM Received` timestamp, not the next-morning transcription time. A manager's chat message: the time the manager says the worker texted them, when stated, because notice to an area manager counts under 14.2. A caller's own claim about the time is not evidence, except as a second reading for a voicemail with no phone-system timestamp; if the two readings give different codes, the absence is held for review.
 - **"Tomorrow" after midnight.** A voicemail left between midnight and 5 a.m. saying "tomorrow" is ambiguous (to the caller it is still the evening before). The dispatch call-out posting for that employee decides between the two nights; with no posting it is held.
@@ -35,6 +37,8 @@ These hold for any dataset with this structure. Each names the conflict or ambig
 - Absences for employees who are not `ACTIVE` in payroll are held: payroll would reject them.
 
 ### Writing to payroll
+
+- **Existing absences.** An external payroll entry must match the employee, date, code and eight-hour shift. A partial shift needs review even when the code matches. The same check applies after an uncertain POST result.
 - Payroll has no idempotency key and accepts duplicates, and a 503 can still create the submission (observed on the running service). Every submission carries a key in its note. After any non-202 response the writer looks the employee and date up before posting again. A final reconciliation leaves exactly one live submission per absence and voids any other submission of ours. A re-run finds its earlier submissions and writes nothing new; a corrected code voids the old one and writes the new one.
 - `final_status` is read back from payroll after processing, not assumed.
 - `PAYROLL_MODE=dry-run` writes nothing and records what it would have written.

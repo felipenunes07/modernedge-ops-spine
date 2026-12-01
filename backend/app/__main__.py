@@ -18,7 +18,11 @@ def main() -> None:
         if s.database_url:
             from .store import Store
             store = Store(s.database_url)
-        res = run(s, store)
+        from .llm import ModelServiceUnavailable
+        try:
+            res = run(s, store)
+        except ModelServiceUnavailable as e:
+            raise SystemExit(f"Pipeline stopped before payroll and output publication: {e}") from None
         written = sum(1 for x in res.submissions if x.decision == "written")
         held = len(res.submissions) - written
         logging.info("done: %d absences written, %d held, %d exceptions", written, held, len(res.exceptions.rows))

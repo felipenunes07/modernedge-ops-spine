@@ -82,6 +82,28 @@ def test_an_existing_entry_by_someone_else_is_adopted_not_duplicated(tmp_path):
     assert sub.submission_id == "SUB-X" and sub.decision == "written"
 
 
+def test_a_partial_shift_entered_by_payroll_is_held(tmp_path):
+    fake = FakePayroll([])
+    sid = fake._new({"employee_id": 10023, "date": "2026-10-14", "code": "SKP", "hours": 4, "note": "clerk"})
+    sub = run_once(fake, tmp_path, event())
+    assert sub.decision == "held_for_review" and "8 hours" in sub.reason
+    assert [(row["submission_id"], row["hours"]) for row in fake.live()] == [(sid, 4)]
+
+
+def test_a_partial_external_shift_that_appears_after_a_timeout_is_held(tmp_path, monkeypatch):
+    import httpx
+
+    fake = FakePayroll([])
+    def timeout(body):
+        fake._new({**body, "hours": 4, "note": "clerk"})
+        raise httpx.ReadTimeout("timeout")
+
+    monkeypatch.setattr(fake, "post_absence", timeout)
+    sub = run_once(fake, tmp_path, event())
+    assert sub.decision == "held_for_review" and not sub.submission_id
+    assert [row["hours"] for row in fake.live()] == [4]
+
+
 def test_a_conflicting_entry_by_someone_else_is_held_not_overwritten(tmp_path):
     fake = FakePayroll([])
     fake.subs["SUB-X"] = {"submission_id": "SUB-X", "employee_id": 10023, "date": "2026-10-14", "code": "PER",

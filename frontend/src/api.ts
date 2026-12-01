@@ -45,6 +45,7 @@ export type Client = { name: string; contractor: string; entity_code: string | n
 
 export type Coverage = {
   posting_id: string;
+  absent_employee_id: string | null;
   building: string;
   date: string;
   shift: string;
@@ -90,6 +91,7 @@ export type DaySummary = { date: string; shift: string; contracted: number; on_p
 
 export type Absence = {
   id: number;
+  posting_id: string | null;
   source: string;
   source_ref: string;
   employee_id: string | null;

@@ -38,7 +38,7 @@ function Header({ k, onOpen }: { k: KpiRow; onOpen: OpenRefs }) {
         <div style={{ display: "flex", gap: 4, flexWrap: "wrap" }}>
           {stat("Revenue", money0(f.revenue), "revenue")}
           {stat("Labor", money0(f.labor_cost), "labor_cost")}
-          {stat("Margin", pct(f.gross_margin_pct), "gross_margin", Number(f.gross_margin_pct) < 0.05 ? "warn" : "")}
+          {stat("Margin", pct(f.gross_margin_pct), "gross_margin", f.gross_margin_pct !== "" && Number(f.gross_margin_pct) < 0.05 ? "warn" : "")}
           {stat("Call-outs", `${f.callout_shifts} · ${pct(f.callout_rate)}`, "callout_shifts")}
           {stat("Fill rate", pct(f.fill_rate), "fill_rate", Number(f.fill_rate) < 0.8 ? "warn" : "")}
           {stat("OT", `${Number(f.overtime_hours)} h · ${money0(f.overtime_dollars)}`, "overtime_hours")}

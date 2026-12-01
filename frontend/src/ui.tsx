@@ -34,14 +34,14 @@ export function Icon({ name, size = 16 }: { name: keyof typeof PATHS | string; s
 }
 
 export const money = (v: string | number | null | undefined) =>
-  Number(v ?? 0).toLocaleString("en-US", { style: "currency", currency: "USD", minimumFractionDigits: 2 });
+  v === "" ? "Pending allocation" : Number(v ?? 0).toLocaleString("en-US", { style: "currency", currency: "USD", minimumFractionDigits: 2 });
 export const money0 = (v: string | number | null | undefined) =>
-  Number(v ?? 0).toLocaleString("en-US", { style: "currency", currency: "USD", maximumFractionDigits: 0 });
+  v === "" ? "Pending allocation" : Number(v ?? 0).toLocaleString("en-US", { style: "currency", currency: "USD", maximumFractionDigits: 0 });
 export const moneyShort = (v: string | number) => {
   const n = Number(v);
   return Math.abs(n) >= 1000 ? `$${(n / 1000).toFixed(n >= 100000 ? 0 : 1)}k` : money0(n);
 };
-export const pct = (v: string | number | null | undefined, digits = 1) => `${(Number(v ?? 0) * 100).toFixed(digits)}%`;
+export const pct = (v: string | number | null | undefined, digits = 1) => v === "" ? "Pending allocation" : `${(Number(v ?? 0) * 100).toFixed(digits)}%`;
 export const hhmm = (v: string | null | undefined) => (v ? v.slice(11, 16) : "");
 export const shortDate = (d: string | null | undefined) => {
   if (!d) return "";

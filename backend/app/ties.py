@@ -51,7 +51,7 @@ def tie_outs(r) -> list[Tie]:
     # labor vs workforce: straight-time GL wages against what the roster and wage schedule predict
     for b in r.buildings.values():
         dept = b.department
-        if not dept:
+        if not dept or r.departments[dept].building is None:
             continue
         lines = [g for g in r.gl_lines if g.dept == dept and g.account in ("5100", "5120")]
         expected = Decimal(0)

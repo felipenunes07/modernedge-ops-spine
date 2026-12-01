@@ -1,6 +1,8 @@
 """The chatbot's guardrails, against a real Postgres (skipped without DATABASE_URL)."""
 
 import json
+from types import SimpleNamespace
+from unittest.mock import Mock
 
 import psycopg
 import pytest
@@ -32,6 +34,28 @@ def test_a_select_that_writes_is_stopped_by_the_read_only_transaction(db):
     out = json.loads(run_sql(db, "WITH d AS (DELETE FROM source_record WHERE source = 'chat_test' RETURNING 1) SELECT * FROM d"))
     assert "read-only" in out["error"]
     assert json.loads(run_sql(db, "SELECT count(*) AS n FROM source_record WHERE source = 'chat_test'"))["rows"] == [{"n": 1}]
+
+
+@pytest.mark.parametrize("refs,answerable,expected", [
+    ([], True, False), (["R1", "missing"], True, False), ([], False, False), (["R1"], True, True),
+])
+def test_chat_only_displays_verified_drafts(db, monkeypatch, refs, answerable, expected):
+    from app import chat
+    from app.config import Settings
+
+    query = SimpleNamespace(type="tool_use", id="read", input={"query": "SELECT ref FROM source_record LIMIT 1"})
+    draft = "Model draft under test"
+    answer = json.dumps({"answerable": answerable, "answer": draft,
+                         "citations": [{"source": "chat_test", "ref": ref} for ref in refs]})
+    client = Mock()
+    client.beta.messages.create.side_effect = [
+        SimpleNamespace(stop_reason="tool_use", content=[query]),
+        SimpleNamespace(stop_reason="end_turn", content=[SimpleNamespace(type="text", text=answer)]),
+    ]
+    monkeypatch.setattr(chat.anthropic, "Anthropic", lambda **kwargs: client)
+    response = chat.ask(Settings(database_url=db, anthropic_api_key="test"), "Show the record")
+    assert response["answerable"] is expected
+    assert (draft in response["answer"]) is expected
 
 
 def test_invented_citations_are_dropped(db):

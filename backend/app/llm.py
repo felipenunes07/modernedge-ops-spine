@@ -25,6 +25,10 @@ class LlmUnavailable(RuntimeError):
     pass
 
 
+class ModelServiceUnavailable(LlmUnavailable):
+    """A missing credential or failed provider request invalidates the run."""
+
+
 def strict_schema(model: type[BaseModel]) -> dict:
     """Pydantic JSON schema made strict: every object closed and every property required."""
     schema = model.model_json_schema()
@@ -66,15 +70,15 @@ class Llm:
         if cached.exists():
             return out.model_validate_json(cached.read_text(encoding="utf-8"))
         if self.client is None:
-            raise LlmUnavailable("ANTHROPIC_API_KEY is not set")
+            raise ModelServiceUnavailable("ANTHROPIC_API_KEY is required for uncached inputs")
 
         last_error = None
         for _attempt in range(3):
             self.calls += 1
             try:
                 resp = self._create(schema, system, content)
-            except anthropic.APIError as e:  # auth, model id, exhausted retries: the record is held, the run goes on
-                raise LlmUnavailable(f"model API error: {e}") from e
+            except anthropic.APIError as e:
+                raise ModelServiceUnavailable(f"model API error: {type(e).__name__}") from e
             if resp.stop_reason == "refusal":
                 raise LlmUnavailable("model declined the request")
             text = next((b.text for b in resp.content if b.type == "text"), "")

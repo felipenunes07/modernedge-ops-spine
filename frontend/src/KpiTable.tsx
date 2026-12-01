@@ -16,7 +16,7 @@ const COLS: Col[] = [
   { key: "revenue", label: "Revenue", fmt: money },
   { key: "labor_cost", label: "Labor cost", fmt: money },
   { key: "gross_margin", label: "Gross margin", fmt: money },
-  { key: "gross_margin_pct", label: "GM %", fmt: (v) => pct(v), flag: (r) => Number(r.gross_margin_pct) < 0.05 },
+  { key: "gross_margin_pct", label: "GM %", fmt: (v) => pct(v), flag: (r) => r.gross_margin_pct !== "" && Number(r.gross_margin_pct) < 0.05 },
   { key: "unbilled_coverage_count", label: "Unbilled #", fmt: String, flag: (r) => r.unbilled_coverage_count > 0 },
   { key: "unbilled_coverage_dollars", label: "Unbilled $", fmt: money, flag: (r) => r.unbilled_coverage_count > 0 },
 ];

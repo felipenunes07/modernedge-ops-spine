@@ -64,6 +64,24 @@ def test_invoice_line_without_a_service_period_is_flagged_not_dropped_silently()
     assert [r.record_ref for r in log.rows if "service period" in r.issue] == ["I-1#1"]
 
 
+@pytest.mark.parametrize("names", [("East", "West"), ("West", "East")])
+def test_shared_gl_keeps_the_cost_and_withholds_both_building_margins(names):
+    from app.kpis import compute_kpis
+    from app.resolve import resolve_departments
+
+    terms = SimpleNamespace(posts_on=lambda day: (1, 0), source="test", changes=[])
+    buildings = {name: SimpleNamespace(name=name, department="410", terms=terms) for name in names}
+    gl = [SimpleNamespace(ref="GL1", dept="410", entity="E", amount=Decimal("100.00"))]
+    log = ExceptionLog()
+    departments = resolve_departments(buildings, gl, [])
+    assert departments["410"].building is None and departments["410"].gl_total == 100
+    kpis = compute_kpis(buildings, {}, [], [], [], gl, "2026-10", date(2026, 10, 1), date(2026, 10, 31), log)
+    for k in kpis.values():
+        assert k.row()["labor_cost"] == k.row()["gross_margin"] == k.row()["gross_margin_pct"] == ""
+        assert k.refs["labor_cost"] == ["GL1"]
+    assert log.rows[0].record_ref == "GL1" and "100.00" in log.rows[0].action_taken
+
+
 def test_gl_departments_written_with_leading_zeros_still_match():
     from app.finance_reports import parse_gl_labor
     rep = parse_gl_labor("NBS", "0410  5100  WAGES - STRAIGHT TIME               10/04/26          4,491.20\n")
