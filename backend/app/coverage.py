@@ -124,7 +124,7 @@ def build_coverage(postings: list[dict], site_building: dict[str, str], building
                             "costed as overtime as dispatched", 0.7)
             t = buildings[b].terms if b else None
             if t and t.coverage_billable:
-                c.billable = billable_amount(c.base_rate, c.overtime, c.burden, t.markup or Decimal(0))
+                c.billable = billable_amount(c.base_rate, c.overtime, c.burden, t.markup_on(d) or Decimal(0))
         out.append(c)
     return out
 

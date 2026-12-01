@@ -59,20 +59,27 @@ class AbsenceEvent:
         return self.employee.home_building(self.date) if self.employee and self.date else None
 
 
+def resolve_day(r: DayReference, base: date) -> date | None:
+    if r.kind == "TODAY":
+        return base
+    if r.kind == "TOMORROW":
+        return base + timedelta(days=1)
+    if r.kind == "WEEKDAY" and r.weekday:
+        ahead = (WEEKDAYS.index(r.weekday) - base.weekday()) % 7 or 7  # "on Monday" said on a Monday is next week
+        return base + timedelta(days=ahead)
+    if r.kind == "DATE" and r.date:
+        return date.fromisoformat(r.date)
+    return None
+
+
 def resolve_days(refs: list[DayReference], base: date) -> list[date]:
-    out = []
-    for r in refs:
-        if r.kind == "TODAY":
-            out.append(base)
-        elif r.kind == "TOMORROW":
-            out.append(base + timedelta(days=1))
-        elif r.kind == "WEEKDAY" and r.weekday:
-            target = WEEKDAYS.index(r.weekday)
-            ahead = (target - base.weekday()) % 7 or 7  # "on Monday" said on a Monday means next Monday
-            out.append(base + timedelta(days=ahead))
-        elif r.kind == "DATE" and r.date:
-            out.append(date.fromisoformat(r.date))
-    return sorted(set(out))
+    return sorted({d for r in refs if (d := resolve_day(r, base))})
+
+
+def after_midnight_reading(refs: list[DayReference], base: date) -> list[date]:
+    """A message left between midnight and 5 a.m. saying 'tomorrow' often means the coming night,
+    because to the caller it is still the previous evening."""
+    return sorted({d for r in refs if (d := resolve_day(r, base - timedelta(days=1) if r.kind == "TOMORROW" else base))})
 
 
 def stated_time(base: datetime, hhmm: str | None) -> datetime | None:
@@ -132,19 +139,21 @@ def interpret(msg: Message, x: CalloutExtraction, emps: dict[str, Employee], bui
 
     # when the employer received it: a time stated in the message (manager relaying a text) wins,
     # except for voicemails without a phone-system timestamp, where it is only the caller's claim
+    # when the employer received it. An area manager is the employer (14.2), so the time the manager
+    # says the worker texted them counts. A caller's own claim about the time does not, except as a
+    # second reading for a voicemail the phone system did not timestamp.
     stated = stated_time(msg.posted_at, x.stated_contact_time)
-    if stated and msg.channel != "Voicemail":
+    if stated and msg.source == "area_manager_chat":
         ev.received_at = stated
-        ev.notes.append(f"notice measured from stated contact time {stated:%H:%M}, message posted {msg.posted_at:%H:%M}")
+        ev.notes.append(f"notice measured from the time the manager says the worker contacted them "
+                        f"({stated:%H:%M}); message posted {msg.posted_at:%H:%M}")
     elif msg.channel == "Voicemail" and msg.received_basis.startswith("log time"):
         ev.alternate_received_at = stated
         ev.notes.append("voicemail has no phone-system timestamp; notice time cannot be verified")
 
     base = (ev.received_at or msg.posted_at)
     days = resolve_days(x.days, base.date())
-    midnight_ambiguous = (
-        msg.channel == "Voicemail" and base.time() < time(5, 0) and any(r.kind == "TOMORROW" for r in x.days)
-    )
+    midnight_ambiguous = base.time() < time(5, 0) and any(r.kind == "TOMORROW" for r in x.days)
 
     # who: name, then building and shift as filters
     name_text = x.absent_worker_name or msg.caller
@@ -156,6 +165,7 @@ def interpret(msg: Message, x: CalloutExtraction, emps: dict[str, Employee], bui
                 name_score(msg.caller, e.hr.first_name, e.hr.last_name) if msg.source == "reception_log" else 0)
         if s >= 0.6:
             scored.append((s, e))
+    n_name_matches = len(scored)
     stated_b, b_conf = match_building(x.building_text or "", list(buildings)) if x.building_text else (None, 0.0)
     probe_day = days[0] if days else base.date()
     if stated_b:
@@ -173,7 +183,7 @@ def interpret(msg: Message, x: CalloutExtraction, emps: dict[str, Employee], bui
     # dispatch postings as a tie-breaker for the date and the person
     if midnight_ambiguous and top:
         lit = days
-        alt = [d - timedelta(days=1) if r.kind == "TOMORROW" else d for d, r in zip(days, x.days)]
+        alt = after_midnight_reading(x.days, base.date())
         hit_lit = any(postings.find(e, d) for e in top for d in lit)
         hit_alt = any(postings.find(e, d) for e in top for d in alt)
         if hit_alt and not hit_lit:
@@ -191,10 +201,18 @@ def interpret(msg: Message, x: CalloutExtraction, emps: dict[str, Employee], bui
             ev.hold_reasons.append(f"'{name_text}' matches {len(top)} employees: {', '.join(e.id for e in top)}")
     if not top:
         ev.hold_reasons.append(f"'{name_text}' matches no employee")
-    else:
-        ev.employee = top[0] if len(top) == 1 else None
-        if ev.employee:
-            ev.confidence = min(ev.confidence, max(best, 0.8 if stated_b else best))
+    elif len(top) == 1:
+        ev.employee = top[0]
+        name_conf = best
+        if best < 0.85:
+            # a partial name ("Jelena", "Andre") is enough when nobody else could be meant
+            if n_name_matches == 1:
+                name_conf = 0.85
+                ev.notes.append(f"'{name_text}' is a partial name, but only one employee carries it")
+            elif stated_b and ev.employee.home_building(probe_day) == stated_b:
+                name_conf = 0.8
+                ev.notes.append(f"'{name_text}' is a partial name; only one at {stated_b}")
+        ev.confidence = min(ev.confidence, name_conf)
 
     if not days:
         ev.hold_reasons.append("message does not say which day")
@@ -234,6 +252,24 @@ def expand(ev: AbsenceEvent) -> list[AbsenceEvent]:
         clone = AbsenceEvent(ev.message, ev.extraction, ev.employee, d, ev.shift, ev.kind, ev.received_at,
                              ev.confidence, list(ev.notes), list(ev.hold_reasons), [], ev.alternate_received_at)
         out.append(clone)
+    return out
+
+
+def attach_confirmations(events: list[AbsenceEvent], log: ExceptionLog) -> list[AbsenceEvent]:
+    """'Called back to confirm the call-out from earlier' names no day: it belongs to that earlier report."""
+    out = []
+    for ev in sorted(events, key=lambda e: e.message.posted_at):
+        if ev.date is None and ev.extraction.is_repeat_of_earlier_report and ev.employee:
+            prior = [p for p in out if p.employee is ev.employee and p.date
+                     and timedelta(0) <= ev.message.posted_at - p.message.posted_at <= timedelta(days=2)]
+            if prior:
+                keep = prior[-1]
+                keep.duplicates.append(ev.message)
+                log.add(ev.message.source, ev.message.ref,
+                        f"confirmation of the earlier call-out by {ev.employee.id} for {keep.date}",
+                        f"merged into {keep.message.source} {keep.message.ref}", 0.9)
+                continue
+        out.append(ev)
     return out
 
 

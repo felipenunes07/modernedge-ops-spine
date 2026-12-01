@@ -1,0 +1,45 @@
+## Standing decisions
+
+These hold for any dataset with this structure. Each names the conflict or ambiguity, the call, and why.
+
+### Identity and buildings
+- **Building names.** Every output uses the Schedule B name. Other sources (time clock `HALCYON TWR`, finance `Meridian 1`, dispatch `Corlett`, budget `Bramwell Hse`) are matched to it by token sets after expanding abbreviations. An alias that fits two buildings (`Meridian`, `Bramwell`) is not matched. Why: the KPI definitions require the Schedule B name, and a wrong match silently moves money between buildings.
+- **HR location codes** (`BLD-05`) carry no building name in the roster. Each code is mapped by weighted evidence: the code with a name in a Personnel Action Form, the labor budget's building for the code's employees, and where those employees punch. A split vote is reported. Why: no single source is complete, and the budget is stale.
+- **Departments.** A building's ledger department comes from the finance site map, and from the HR roster when the site map has no entry (Bramwell Annex has none in the sample). Why: the GL is keyed by department only.
+- **Employees across systems.** HR id is the anchor. Payroll ids, badge numbers and dispatch `hr_employee_no` are accepted only when the name agrees; otherwise the record is matched by a unique full name or flagged. Why: a dispatch login carried a mistyped HR number (`E10075` for Miguel Martinez, `E10057`).
+- **Home building over time.** The roster's home location, overridden by a Personnel Action Form only when all three approvals are signed, from its effective date. Before that date the form's "From" building applies. A form missing an approval has no effect, even if the chat says the move happened. Why: KPI definitions, "Home building".
+
+### Call-outs
+- **The model extracts, code decides.** The model reads each message (Spanish, Albanian, Serbian, voicemail transcripts) into a validated schema: who, which days as `TODAY`/`TOMORROW`/weekday/date, absence type, building, shift, any contact time the message states. Dates, identity, notice, entitlement and codes are deterministic code. Why: the brief requires deterministic rules, and the model must not invent a date.
+- **When notice was received.** A phone call: the time reception logged it. A voicemail: the phone system's `VM Received` timestamp, not the next-morning transcription time. A manager's chat message: the time the manager says the worker texted them, when stated, because notice to an area manager counts under 14.2. A caller's own claim about the time is not evidence, except as a second reading for a voicemail with no phone-system timestamp; if the two readings give different codes, the absence is held for review.
+- **"Tomorrow" after midnight.** A voicemail left between midnight and 5 a.m. saying "tomorrow" is ambiguous (to the caller it is still the evening before). The dispatch call-out posting for that employee decides between the two nights; with no posting it is held.
+- **"On Monday" said on a Monday** means the following Monday.
+- **Ambiguous names.** A partial name is accepted when only one employee carries it, or only one at the stated building. Two employees with the same name and shift and no stated building are told apart only by a dispatch call-out posting for one of them on that date; otherwise the absence is held.
+- **Duplicates.** One absence per employee per date, whichever channel and however many reports. The earliest report is kept, because notice runs from the first time the employer heard. A confirmation call that names no day is merged into that employee's earlier report.
+- **Not absences.** Running late, payroll questions and building chatter are excluded and listed. Planned vacation is not a call-out.
+- **Multi-day messages** ("out tonight and Friday") are one absence per missed shift.
+
+### Payroll codes (Article 14 and the coding guide)
+- Order is eligibility, then notice, then balance, as the guide states. So an eligible employee with no sick days left who also called late is `LTN`, not `SKU`.
+- **Eligibility.** Bargaining unit means union member and not a temp. Paid sick leave also needs 90 calendar days from hire on the absence date. The clinic day needs bargaining unit only (14.4 has no probation).
+- **Balances** are consumed in date order. A late-notice (`LTN`) absence does not consume a sick day. A held absence never consumes one, so the codes written do not depend on a decision still pending.
+- **Clinic day already used:** `PER` (unpaid personal), as the guide codes a clinic visit without a clinic day.
+- **Bereavement** beyond three days is held for a person to code.
+- **Exactly 4 hours** before the shift is enough notice ("at least four hours").
+- Night shifts start at 16:00 and belong to the date they start.
+- Absences for employees who are not `ACTIVE` in payroll (e.g. `PENDING_SETUP`) are held: payroll would reject them.
+
+### Writing to payroll
+- Payroll has no idempotency key and accepts duplicates, and a 503 can still create the submission (observed on the running service). Every submission carries a key in its note. After any non-202 response the writer looks the employee and date up before posting again. A final reconciliation leaves exactly one live submission per absence and voids any other submission of ours. A re-run finds its earlier submissions and writes nothing new; a corrected code voids the old one and writes the new one.
+- `final_status` is read back from payroll after processing, not assumed.
+- `PAYROLL_MODE=dry-run` writes nothing and records what it would have written.
+
+### Coverage, billing and finance
+- **Assignment.** The covering worker is the last `ASSIGNED` not followed by `UNASSIGNED`. A `FILLED` posting with nobody assigned is flagged.
+- **Base rate of the covering employee** is their own classification's rate: CBA 2026 for bargaining unit, the rate card for non-union and temps. Why: the KPI definitions say base rate and burden belong to the covering employee, and the client's own invoices reproduce to the cent with that rule (e.g. a floater Porter covering a Cleaner is billed at the Porter rate).
+- **Billable amount** is 8 h x base x 1.5 if overtime x (1 + burden) x (1 + markup), rounded to the cent per shift. The markup in force on the shift date applies.
+- **Already invoiced.** A coverage invoice line is matched to its posting by the `ref P-...` it cites; without one, by building, date, shift, the replacement's name when present, and finally the amount. Next period's invoice register is also checked, so coverage invoiced late is not counted as unbilled.
+- **Backup notes** are written for every filled coverage shift at a building whose agreement makes coverage billable, billed or not, in the template its Exhibit C requires: full names and time on site, or no names. The absent employee's name and the reason are never written.
+- **Revenue** is every invoice line with service period in the month, both legal entities, any invoice date, credits included. **Labor cost** is every GL labor line of the building's department, both entities.
+- **AR aging** is as of the last day of the period across both entities. An invoice is open at its amount less the payments applied to it. A credit memo is open at its own amount, aged from its document date. Documents dated after the as-of date are excluded.
+- **The labor budget** is not a source of truth (prior-year rates, a temp listed as permanent). It is used only as weak evidence for location codes, and its disagreements are listed.

@@ -1,0 +1,53 @@
+source,source_ref,hr_id,date,code,decision,why
+reception_log,2,E10018,2026-10-02,FEM,written,son sick
+reception_log,3,E10049,2026-10-02,SKP,written,VM 00:21 for 07:00 day shift; 4 days left
+reception_log,4,E10041,2026-10-06,FEM,written,child sick; FEM needs no notice
+reception_log,5,E10007,2026-10-06,SKU,written,VM 10/05 22:00 says tomorrow; 0 sick days
+reception_log,6,E10004,2026-10-07,FEM,written,son sick
+reception_log,7,E10032,2026-10-07,LTN,written,VM 04:34 for 07:00 shift is under 4h
+reception_log,8,E10028,2026-10-07,FEM,written,child sick; still at Meridian Plaza before 10/19 transfer
+reception_log,10,E10048,2026-10-09,LTN,written,VM 04:58 for 07:00 shift
+reception_log,11,E10031,2026-10-09,SKP,written,VM 00:53; last sick day used
+reception_log,12,E10020,2026-10-09,SKP,written,VM 10/08 19:28 says tomorrow; chat 10/09 09:26 is the same absence
+reception_log,13,E10027,2026-10-12,JRY,written,jury duty on Monday said on Friday 10/09
+reception_log,14,E10033,2026-10-09,LTN,written,13:36 for 16:00
+reception_log,15,E10001,2026-10-12,SKP,written,VM Sunday 23:27 says tomorrow
+reception_log,16,E10041,2026-10-12,SKP,written,VM Sunday 23:49 says tomorrow
+reception_log,17,E10043,2026-10-12,CLN,written,10:09 for 16:00; clinic day unused
+reception_log,18,E10022,2026-10-12,LTN,written,12:50 for 16:00
+reception_log,19,E10033,2026-10-13,LTN,written,clinic but 12:50 for 16:00
+reception_log,20,E10001,2026-10-14,PER,written,personal day tomorrow said 10/13
+reception_log,21,E10022,2026-10-14,PER,written,personal day
+reception_log,22,E10037,2026-10-14,LTN,written,12:38 for 16:00
+reception_log,23,E10021,2026-10-15,PER,written,personal day; row 24 is a confirmation call
+reception_log,25,E10051,2026-10-16,SKP,written,09:49 for 16:00
+reception_log,26,E10047,2026-10-16,FEM,written,kid sick
+reception_log,27,E10005,2026-10-16,SKP,written,10:39 for 16:00
+reception_log,28,E10003,2026-10-19,PER,written,VM Sunday 23:24 says tomorrow
+reception_log,29,E10050,2026-10-19,SKP,written,VM 10/18 20:50 says tomorrow
+reception_log,30,E10017,2026-10-19,CLN,written,11:10 for 16:00; clinic day unused
+reception_log,31,E10033,2026-10-19,LTN,held_for_review,VM has no timestamp: proposed code uses the logged 12:45 (LTN); the stated 11:00 would give SKP
+reception_log,32,E10031,2026-10-20,SKU,written,no sick days left after 10/09
+reception_log,33,E10018,2026-10-20,SKP,written,09:49 for 16:00
+reception_log,34,E10053,2026-10-20,LTN,written,13:28 for 16:00
+reception_log,36,E10042,2026-10-21,SKP,written,VM 10/20 23:29 says tomorrow
+reception_log,37,E10006,2026-10-21,SKP,written,two night-shift Maria Gonzalez; dispatch P-1021-042 is at Halcyon Tower
+reception_log,38,E10009,2026-10-22,BRV,written,father died; out tonight
+reception_log,38,E10009,2026-10-23,BRV,written,and Friday
+reception_log,39,E10004,2026-10-27,JRY,written,jury duty on Tuesday said Thursday 10/22
+reception_log,40,E10048,2026-10-27,JRY,written,jury duty on Tuesday said Friday 10/23
+reception_log,41,E10037,2026-10-26,SKP,written,11:04 for 16:00
+reception_log,42,E10033,2026-10-26,LTN,written,12:56 for 16:00
+reception_log,43,E10038,2026-10-27,LTN,written,12:33 for 16:00
+reception_log,44,E10043,2026-10-27,LTN,written,13:26 for 16:00
+reception_log,45,E10052,2026-10-28,SKP,written,11:17 for 16:00
+reception_log,46,E10061,2026-10-29,SKU,held_for_review,PENDING_SETUP in payroll; under 90 days so SKU if written
+reception_log,47,E10030,2026-10-29,SKP,written,VM 00:25 says tomorrow; dispatch P-1029-057 shows the 10/29 night
+reception_log,48,E10049,2026-10-29,SKP,written,VM 10/28 21:34 says tomorrow
+reception_log,49,E10041,2026-10-29,CLN,written,VM 10/28 21:34; clinic day unused
+reception_log,50,E10045,2026-10-29,PER,written,Hector L. at Bramwell House is Lopez
+reception_log,51,E10036,2026-10-29,PER,written,Maria Gonzalez at Corlett
+area_manager_chat,2026-10-07 09:47:00,E10053,2026-10-07,FEM,written,kid sick
+area_manager_chat,2026-10-12 09:11:00,E10034,2026-10-12,SKP,written,Ana L at Corlett is Lopez
+area_manager_chat,2026-10-15 13:20:00,E10018,2026-10-15,SKP,written,manager says she texted at 10:32; 5h28 notice
+area_manager_chat,2026-10-23 10:37:00,E10052,2026-10-23,SKP,written,Miguel R at Bramwell Annex is Reyes

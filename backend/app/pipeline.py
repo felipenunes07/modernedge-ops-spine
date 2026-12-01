@@ -1,21 +1,26 @@
-"""One run: read every source, resolve, decide, write payroll, compute KPIs, write ./output."""
+"""One run: collect every source, resolve, decide, write payroll, compute KPIs, write ./output.
+
+collect() talks to the three systems; process() is everything after, and takes the model-backed
+reader as a parameter so the whole decision path can run against fixtures in tests.
+"""
 
 import csv
+import json
 import logging
 import shutil
 from collections import Counter
-from dataclasses import dataclass, field
+from dataclasses import asdict, dataclass, field
 from datetime import date
-from decimal import Decimal
 from pathlib import Path
 
 from . import callouts as co
-from .clients import DispatchClient, FinanceClient, PayrollClient
+from .clients import ApiError, DispatchClient, FinanceClient, PayrollClient
 from .config import Settings
 from .contracts import load_contracts
-from .coverage import attach_punches, backup_note, build_coverage, match_invoices, Coverage
+from .coverage import attach_punches, backup_note, build_coverage, match_invoices
+from .decisions import write_decisions_log
 from .exceptions import ExceptionLog
-from .extraction import read_callout, read_paf
+from .extraction import LlmReader
 from .finance_reports import (ar_record_count, parse_ar_open, parse_gl_labor, parse_invoice_register,
                               register_total)
 from .kpis import BUCKETS, KPI_COLUMNS, ar_aging, compute_kpis
@@ -27,6 +32,62 @@ from .sources import read_callout_log, read_chat, read_labor_budget, read_punche
 from .ties import tie_outs
 
 log = logging.getLogger("pipeline")
+
+
+@dataclass
+class ApiSnapshot:
+    """Everything read from the three systems in one run, kept as the APIs returned it."""
+    period: str
+    payroll_employees: list
+    payroll_codes: list
+    dispatch_sites: list
+    dispatch_workers: list
+    postings: list
+    entities: list
+    customers: list
+    finance_sites: list
+    reports: dict  # "INV_REG/NBS/2026-10" -> report text exactly as printed
+    errors: list = field(default_factory=list)
+
+    def save(self, folder: Path) -> None:
+        folder.mkdir(parents=True, exist_ok=True)
+        (folder / "api_snapshot.json").write_text(json.dumps(asdict(self), indent=1), encoding="utf-8")
+
+    @classmethod
+    def load(cls, folder: Path) -> "ApiSnapshot":
+        return cls(**json.loads((folder / "api_snapshot.json").read_text(encoding="utf-8")))
+
+
+def next_period(period: str) -> str:
+    y, m = map(int, period.split("-"))
+    return f"{y + (m == 12)}-{m % 12 + 1:02d}"
+
+
+def collect(s: Settings, payroll: PayrollClient) -> ApiSnapshot:
+    dispatch, finance = DispatchClient(s), FinanceClient(s)
+    entities = finance.entities()
+    reports, errors = {}, []
+    for ent in [e["entity_code"] for e in entities]:
+        for code in ("INV_REG", "AR_OPEN", "GL_LABOR"):
+            reports[f"{code}/{ent}/{s.period}"] = finance.report(code, ent, s.period)
+        # coverage worked this period can be invoiced in the next one; it is then not unbilled
+        try:
+            reports[f"INV_REG/{ent}/{next_period(s.period)}"] = finance.report("INV_REG", ent, next_period(s.period))
+        except ApiError as e:
+            errors.append(f"INV_REG/{ent}/{next_period(s.period)}: {e}")
+    return ApiSnapshot(
+        period=s.period,
+        payroll_employees=payroll.employees(),
+        payroll_codes=payroll.codes(),
+        dispatch_sites=dispatch.sites(),
+        dispatch_workers=dispatch.workers(),
+        postings=dispatch.postings(),
+        entities=entities,
+        customers=finance.customers(),
+        finance_sites=finance.sites(),
+        reports=reports,
+        errors=errors,
+    )
 
 
 @dataclass
@@ -48,6 +109,8 @@ class RunResult:
     wages: object = None
     ties: list = field(default_factory=list)
     messages: list = field(default_factory=list)
+    snapshot: ApiSnapshot | None = None
+    terms: list = field(default_factory=list)
 
 
 def derive_period(punches) -> str:
@@ -56,10 +119,22 @@ def derive_period(punches) -> str:
 
 
 def run(s: Settings, store=None) -> RunResult:
+    s.output_dir.mkdir(parents=True, exist_ok=True)
+    if not s.period:
+        object.__setattr__(s, "period", derive_period(read_punches(s.data_dir)[0]))
+    payroll = PayrollClient(s)
+    snap = collect(s, payroll)
+    snap.save(s.output_dir / "raw")
+    llm = Llm(s)
+    res = process(s, snap, LlmReader(llm), payroll, store)
+    log.info("LLM calls this run: %d", llm.calls)
+    return res
+
+
+def process(s: Settings, snap: ApiSnapshot, reader, payroll, store=None) -> RunResult:
     xlog = ExceptionLog()
     out = s.output_dir
     out.mkdir(parents=True, exist_ok=True)
-    llm = Llm(s)
 
     # ---------------------------------------------------------------- local files
     roster = read_roster(s.data_dir)
@@ -71,61 +146,66 @@ def run(s: Settings, store=None) -> RunResult:
     log_rows = read_callout_log(s.data_dir)
     chat = read_chat(s.data_dir)
     budget = read_labor_budget(s.data_dir)
-    terms, wages = load_contracts(s.data_dir / "contracts", end, xlog)
+    terms, wages = load_contracts(s.data_dir / "contracts", end, xlog, reader)
 
     pafs = []
     for path in sorted((s.data_dir / "hr" / "personnel_action_forms").glob("*.pdf")):
         try:
-            pafs.append((path.name, read_paf(llm, path)))
+            pafs.append((path.name, reader.paf(path)))
         except LlmUnavailable as e:
             xlog.add(f"personnel_action_forms/{path.name}", path.name, f"scanned form could not be read: {e}",
                      "form not applied; roster used as is", 0.0)
 
-    # ---------------------------------------------------------------- APIs
-    payroll, dispatch, finance = PayrollClient(s), DispatchClient(s), FinanceClient(s)
-    payroll_emps = payroll.employees()
-    payroll_codes = {c["code"] for c in payroll.codes()}
-    d_sites, d_workers, postings = dispatch.sites(), dispatch.workers(), dispatch.postings()
-    entities = [e["entity_code"] for e in finance.entities()]
-    f_sites = finance.sites()
-    invoice_lines, ar_docs, gl_lines = [], [], []
-    for ent in entities:
-        inv_text = finance.report("INV_REG", ent, s.period)
+    # ---------------------------------------------------------------- API data
+    for err in snap.errors:
+        xlog.add("finance/reports", err.split(":")[0], f"report not available: {err}", "continued without it", 0.5)
+    payroll_codes = {c["code"] for c in snap.payroll_codes}
+    invoice_lines, later_lines, ar_docs, gl_lines = [], [], [], []
+    for ent in [e["entity_code"] for e in snap.entities]:
+        inv_text = snap.reports[f"INV_REG/{ent}/{s.period}"]
         lines = parse_invoice_register(ent, inv_text)
         total = register_total(inv_text)
         if total is not None and sum(l.amount for l in lines) != total:
             xlog.add(f"{ent}/INV_REG", ent, f"parsed lines {sum(l.amount for l in lines)} != report total {total}",
                      "lines used as parsed", 0.3)
         invoice_lines += lines
-        ar_text = finance.report("AR_OPEN", ent, s.period)
+        if nxt := snap.reports.get(f"INV_REG/{ent}/{next_period(s.period)}"):
+            later_lines += parse_invoice_register(ent, nxt)
+        ar_text = snap.reports[f"AR_OPEN/{ent}/{s.period}"]
         docs = parse_ar_open(ar_text)
         if (n := ar_record_count(ar_text)) is not None and n != len(docs):
             xlog.add(f"{ent}/AR_OPEN", ent, f"parsed {len(docs)} records, report says {n}", "records used as parsed", 0.3)
         ar_docs += docs
-        gl = parse_gl_labor(ent, finance.report("GL_LABOR", ent, s.period))
+        gl = parse_gl_labor(ent, snap.reports[f"GL_LABOR/{ent}/{s.period}"])
         for dept, tot in gl.dept_totals.items():
             parsed = sum(l.amount for l in gl.lines if l.dept == dept)
             if parsed != tot:
                 xlog.add(f"{ent}/GL_LABOR", dept, f"parsed {parsed} != department total {tot}", "lines used as parsed", 0.3)
+        if gl.entity_total is not None and sum(l.amount for l in gl.lines) != gl.entity_total:
+            xlog.add(f"{ent}/GL_LABOR", ent, f"parsed {sum(l.amount for l in gl.lines)} != entity total {gl.entity_total}",
+                     "lines used as parsed", 0.3)
         gl_lines += gl.lines
+    seen_lines = {l.ref for l in invoice_lines}
+    later_lines = [l for l in later_lines if l.ref not in seen_lines]
 
     # ---------------------------------------------------------------- resolve
-    buildings = resolve_buildings(terms, roster, budget, punches, pafs, f_sites, d_sites, ta_codes, xlog)
+    buildings = resolve_buildings(terms, roster, budget, punches, pafs, snap.finance_sites, snap.dispatch_sites,
+                                  ta_codes, xlog)
     emps = build_employees(roster, buildings, pafs, start, end, xlog)
-    match_payroll(emps, payroll_emps, xlog)
-    workers = match_workers(emps, d_workers, xlog)
+    match_payroll(emps, snap.payroll_employees, xlog)
+    workers = match_workers(emps, snap.dispatch_workers, xlog)
     badges = match_badges(emps, punches, xlog)
     site_building = {sid: b.name for b in buildings.values() for sid in b.dispatch_site_ids}
     check_budget(budget, emps, buildings, wages, xlog)
     check_clients(buildings, invoice_lines, xlog)
 
     # ---------------------------------------------------------------- call-outs
-    postings_idx = co.PostingIndex(postings, site_building, emps)
+    postings_idx = co.PostingIndex(snap.postings, site_building, emps)
     messages = co.build_messages(log_rows, chat)
     events = []
     for m in messages:
         try:
-            x = read_callout(llm, m.source, m.channel, f"{m.posted_at:%a %Y-%m-%d %H:%M}", m.caller, m.text)
+            x = reader.callout(m)
         except LlmUnavailable as e:
             xlog.add(m.source, m.ref, f"message could not be read: {e}", "not processed; needs manual entry", 0.0)
             continue
@@ -139,6 +219,7 @@ def run(s: Settings, store=None) -> RunResult:
             xlog.add(m.source, m.ref, "planned vacation reported as a call-out", "excluded from call-outs and payroll", 0.9)
             continue
         events += co.expand(ev)
+    events = co.attach_confirmations(events, xlog)
     events = co.dedupe(events, xlog)
     co.code_events(events, (start, end))
     for ev in events:
@@ -164,19 +245,18 @@ def run(s: Settings, store=None) -> RunResult:
         writer.settle(subs)
 
     # ---------------------------------------------------------------- coverage and finance
-    cov = build_coverage(postings, site_building, buildings, workers, emps, wages, (start, end), xlog)
+    cov = build_coverage(snap.postings, site_building, buildings, workers, emps, wages, (start, end), xlog)
     attach_punches(cov, punches, badges, buildings)
-    match_invoices(cov, invoice_lines, buildings, s.period, xlog)
+    match_invoices(cov, invoice_lines + later_lines, buildings, s.period, xlog)
     kpis = compute_kpis(buildings, emps, events, cov, invoice_lines, gl_lines, s.period, start, end, xlog)
     ar_totals, ar_items = ar_aging(ar_docs, end, xlog)
 
     res = RunResult(s, buildings, emps, events, subs, cov, kpis, ar_totals, ar_items, invoice_lines, gl_lines,
-                    punches, badges, xlog, wages=wages, messages=messages)
+                    punches, badges, xlog, wages=wages, messages=messages, snapshot=snap, terms=terms)
     res.ties = tie_outs(res)
     write_outputs(res)
     if store:
         store.save(res)
-    log.info("LLM calls this run: %d", llm.calls)
     return res
 
 
@@ -196,11 +276,12 @@ def check_budget(budget, emps, buildings, wages, xlog) -> None:
             continue
         e = cands[0]
         if e.hr.employment_type != "PERMANENT" and row.status.lower().startswith("perm"):
-            xlog.add("labor_budget", row.ref, f"budget lists {e.name} as {row.status} at {row.building_text}; HR says {e.hr.employment_type}",
+            xlog.add("labor_budget", row.ref,
+                     f"budget lists {e.name} as {row.status} at {row.building_text}; HR says {e.hr.employment_type}",
                      "HR roster used", 0.9)
         expected = wages.base_rate(e.hr.job_class, e.hr.union_member, e.hr.employment_type)
         if row.rate != expected:
-            stale.append(f"{row.ref.split(':')[-1]}")
+            stale.append(row.ref.split(":")[-1])
     if stale:
         xlog.add("labor_budget", f"rows {', '.join(stale)}",
                  f"{len(stale)} of {len(budget)} budget rates differ from the {wages.source} rates for the period "
@@ -267,3 +348,4 @@ def write_outputs(r: RunResult) -> None:
         if c.absent is None:
             r.exceptions.add("dispatch/postings", c.id, "position covered unknown", "backup note says 'Not recorded'", 0.5)
     r.exceptions.write(out / "exceptions.csv")
+    write_decisions_log(r, out / "decisions_log.md")

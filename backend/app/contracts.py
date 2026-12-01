@@ -50,6 +50,14 @@ class BuildingTerms:
     backup_template: str | None  # "A", "B" or None when coverage is not billable
     source: str
     changes: list[PostChange] = field(default_factory=list)
+    markup_changes: list[tuple[date, Decimal, str]] = field(default_factory=list)
+
+    def markup_on(self, on: date) -> Decimal | None:
+        markup = self.markup
+        for eff, value, _ in sorted(self.markup_changes):
+            if eff <= on:
+                markup = value
+        return markup
 
     def posts_on(self, on: date) -> tuple[int, int]:
         day, night = self.day_posts, self.night_posts
@@ -121,30 +129,51 @@ POST_CHANGE = re.compile(
 )
 
 
-def parse_amendment(path: Path, text: str, terms: list[BuildingTerms], log: ExceptionLog) -> None:
+def parse_amendment(path: Path, text: str, terms: list[BuildingTerms], log: ExceptionLog, reader=None) -> None:
+    """Post-count changes are read by regex. Anything the regex cannot account for goes to the reader
+    (the model) for extraction; the changes it reports are applied here, by effective date."""
     flat = _flat(text)
-    found = False
-    for m in POST_CHANGE.finditer(flat):
-        found = True
-        target = [t for t in terms if t.name.lower() == m["building"].strip().lower()]
+    changes = [("POSTS", m["building"].strip(), m["shift"].upper(), int(m["old"]), int(m["new"]), _long_date(m["eff"]))
+               for m in POST_CHANGE.finditer(flat)]
+    pricing_words = re.search(r"(markup|monthly fee|cost plus \d|pricing basis.{0,40}(amended|changed|replaced))", flat, re.I)
+    pricing_unchanged = re.search(r"pricing basis[^.]{0,80}is unchanged", flat, re.I)
+    needs_reader = not changes or (pricing_words and not pricing_unchanged)
+    if needs_reader and reader is not None:
+        try:
+            extracted = reader.amendment(path, text)
+        except Exception as e:  # noqa: BLE001 - an unreadable amendment is an exception row, not a crash
+            log.add(path.name, path.name, f"amendment could not be read: {e}", "agreement terms used unamended", 0.0)
+            extracted = None
+        if extracted:
+            changes = []
+            for c in extracted.changes:
+                eff = date.fromisoformat(c.effective_date) if c.effective_date else None
+                if c.field in ("DAY_POSTS", "NIGHT_POSTS") and c.new_value and eff:
+                    changes.append(("POSTS", c.building, c.field.split("_")[0], int(float(c.old_value or -1)),
+                                    int(float(c.new_value)), eff))
+                elif c.field == "MARKUP_PERCENT" and c.new_value and eff:
+                    changes.append(("MARKUP", c.building, None, None, Decimal(c.new_value) / 100, eff))
+                else:
+                    log.add(path.name, c.building, f"amendment clause not applied automatically: {c.clause[:160]}",
+                            "review the amendment", 0.4)
+    elif needs_reader:
+        log.add(path.name, path.name, "amendment has clauses the parser does not recognise and no model is available",
+                "agreement terms used unamended for those clauses", 0.3)
+
+    for kind, building, shift, old, new, eff in changes:
+        target = [t for t in terms if t.name.lower() == building.lower()]
         if not target:
-            log.add(path.name, m["building"], "amendment names a building not in any Schedule B",
-                    "amendment clause ignored", 0.3)
+            log.add(path.name, building, "amendment names a building not in any Schedule B", "clause ignored", 0.3)
             continue
         t = target[0]
-        current = t.posts_on(_long_date(m["eff"]))[0 if m["shift"] == "day" else 1]
-        if current != int(m["old"]):
-            log.add(path.name, t.name,
-                    f"amendment says {m['shift']} posts change from {m['old']}, agreement has {current}",
+        if kind == "MARKUP":
+            t.markup_changes.append((eff, new, path.name))
+            continue
+        current = t.posts_on(eff)[0 if shift == "DAY" else 1]
+        if old >= 0 and current != old:
+            log.add(path.name, t.name, f"amendment says {shift.lower()} posts change from {old}, agreement has {current}",
                     "applied the amendment's new figure", 0.7)
-        t.changes.append(PostChange(_long_date(m["eff"]), m["shift"].upper(), int(m["old"]), int(m["new"]), path.name))
-    # other clause kinds (pricing changes) are flagged so a person reads them
-    if re.search(r"(markup|monthly fee|pricing basis).{0,80}(increased|decreased|changed to|amended to)", flat, re.I):
-        log.add(path.name, path.name, "amendment may change pricing; parser does not apply pricing changes",
-                "pricing left as in the agreement; review the amendment", 0.4)
-    if not found:
-        log.add(path.name, path.name, "amendment has no post-count change the parser recognises",
-                "no change applied; review the amendment", 0.5)
+        t.changes.append(PostChange(eff, shift, old, new, path.name))
 
 
 @dataclass
@@ -188,7 +217,7 @@ def parse_wage_schedule(path: Path, text: str, year: int) -> WageSchedule:
     )
 
 
-def load_contracts(contract_dir: Path, period_end: date, log: ExceptionLog) -> tuple[list[BuildingTerms], WageSchedule]:
+def load_contracts(contract_dir: Path, period_end: date, log: ExceptionLog, reader=None) -> tuple[list[BuildingTerms], WageSchedule]:
     terms: list[BuildingTerms] = []
     amendments, wage = [], None
     for path in sorted(contract_dir.glob("*.pdf")):
@@ -202,8 +231,8 @@ def load_contracts(contract_dir: Path, period_end: date, log: ExceptionLog) -> t
             terms += parse_agreement(path, text, log)
         else:
             log.add(path.name, path.name, "unrecognised contract document", "ignored", 0.0)
-    for path, text in amendments:
-        parse_amendment(path, text, terms, log)
+    for path, text in sorted(amendments, key=lambda a: a[0].name):
+        parse_amendment(path, text, terms, log, reader)
     if wage is None:
         raise RuntimeError("no wage schedule found in contracts")
     return terms, wage

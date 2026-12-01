@@ -124,3 +124,45 @@ def read_callout(llm: Llm, source: str, channel: str, when: str, caller: str, me
         CalloutExtraction,
         cache_parts=("callout", source, text),
     )
+
+
+# ---------------------------------------------------------------- Contract amendments
+
+class AmendmentChange(BaseModel):
+    building: str = Field(description="Building name exactly as the amendment writes it")
+    field: Literal["DAY_POSTS", "NIGHT_POSTS", "MARKUP_PERCENT", "FIXED_MONTHLY_FEE", "OTHER"]
+    old_value: str | None
+    new_value: str | None = Field(description="New number only, e.g. '8', '15', '72400.00'")
+    effective_date: str | None = Field(description="YYYY-MM-DD")
+    clause: str = Field(description="The clause text, verbatim")
+
+
+class AmendmentExtraction(BaseModel):
+    changes: list[AmendmentChange]
+
+
+AMENDMENT_SYSTEM = """You read amendments to building-services agreements. List every change the amendment
+makes to a building's staffing (day or night posts) or pricing (cost-plus markup percent, fixed monthly fee),
+with its effective date. Clauses that change nothing (insurance, notices, 'remains in effect') are not changes.
+Report only what the text states."""
+
+
+def read_amendment(llm: Llm, path: Path, text: str) -> AmendmentExtraction:
+    return llm.extract(AMENDMENT_SYSTEM, [{"type": "text", "text": text}], AmendmentExtraction,
+                       cache_parts=("amendment", file_digest(path)))
+
+
+class LlmReader:
+    """The production reader: every unstructured input goes through the model, cached."""
+
+    def __init__(self, llm: Llm):
+        self.llm = llm
+
+    def callout(self, m) -> CalloutExtraction:
+        return read_callout(self.llm, m.source, m.channel, f"{m.posted_at:%a %Y-%m-%d %H:%M}", m.caller, m.text)
+
+    def paf(self, path: Path) -> PafExtraction:
+        return read_paf(self.llm, path)
+
+    def amendment(self, path: Path, text: str) -> AmendmentExtraction | None:
+        return read_amendment(self.llm, path, text)
