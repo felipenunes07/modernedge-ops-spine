@@ -69,35 +69,45 @@ def match_building(alias: str, canonical: list[str]) -> tuple[str | None, float]
     return None, 0.0
 
 
-def person_tokens(name: str) -> list[str]:
-    text = strip_accents(name).upper()
-    if "," in text:  # "LAST, FIRST M" -> "FIRST M LAST"
-        last, _, first = text.partition(",")
-        text = f"{first} {last}"
+def _tokens(text: str) -> list[str]:
+    text = strip_accents(text).upper().replace("'", "").replace("’", "")
     return re.findall(r"[A-Z]+", text)
+
+
+def person_tokens(name: str) -> list[str]:
+    if "," in name:  # "LAST, FIRST M" -> "FIRST M LAST"
+        last, _, first = name.partition(",")
+        name = f"{first} {last}"
+    return _tokens(name)
 
 
 def name_score(text: str, first: str, last: str, middle: str = "") -> float:
     """How well a free-text person reference fits a roster name. 0 means no fit.
 
-    Handles "Gloria Ramirez", "Ramirez, Gloria", "Angela B.", "Ana L", "F. Berisha", "Jennifer W".
+    Handles "Gloria Ramirez", "Ramirez, Gloria", "Angela B.", "Ana L", "F. Berisha", "Jelena",
+    accents (Jovanović), apostrophes (O'Brien), hyphens and multi-word names (de la Cruz, Mary Ann).
     """
     toks = person_tokens(text)
-    if not toks:
+    first_t, last_t = _tokens(first), _tokens(last)
+    if not toks or not first_t or not last_t:
         return 0.0
-    first, last, middle = first.upper(), last.upper(), (middle or "").upper()
     full = [t for t in toks if len(t) > 1]
     initials = [t for t in toks if len(t) == 1]
-    has_first = first in full
-    has_last = last in full
+    has_first = all(t in full for t in first_t)
+    last_hits = [t for t in last_t if t in full]
+    has_last = len(last_hits) == len(last_t)
     if has_first and has_last:
-        return 1.0
-    if has_first and not full[1:] and initials:  # "Angela B."
-        return 0.85 if initials[0] == last[0] else 0.0
-    if has_last and initials and not [t for t in full if t != last]:  # "F. Berisha"
-        return 0.85 if initials[0] == first[0] else 0.0
-    if has_first and len(full) == 1 and not initials:  # "Jelena"
+        return 1.0  # extra words are middle names ("LOPEZ, ANA MARIA")
+    if [t for t in full if t not in first_t and t not in last_t]:
+        return 0.0  # a partial reference with a word from neither name is someone else
+    if has_first and last_hits:  # "Lucia Cruz" for "Lucia de la Cruz"
+        return 0.85
+    if has_first and initials and not last_hits:  # "Angela B."
+        return 0.85 if initials[0] in {last_t[0][0], last_t[-1][0]} else 0.0
+    if has_last and initials and not [t for t in full if t in first_t]:  # "F. Berisha"
+        return 0.85 if initials[0] == first_t[0][0] else 0.0
+    if has_first and not initials:  # "Jelena"
         return 0.6
-    if has_last and len(full) == 1 and not initials:
+    if has_last and not initials:
         return 0.4
     return 0.0

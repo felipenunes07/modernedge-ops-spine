@@ -10,8 +10,12 @@ from decimal import Decimal
 
 def money(text: str) -> Decimal:
     """'72,400.00' -> 72400.00 ; '(1,250.00)' -> -1250.00 ; '1250.00-' -> -1250.00"""
-    t = text.strip().replace(",", "").replace("$", "")
+    t = text.strip().replace(",", "").replace("$", "").replace(" ", "")
     neg = False
+    if t.upper().endswith("CR"):
+        neg, t = True, t[:-2]
+    elif t.upper().endswith("DR"):
+        t = t[:-2]
     if t.startswith("(") and t.endswith(")"):
         neg, t = True, t[1:-1]
     if t.endswith("-"):
@@ -60,12 +64,17 @@ class InvoiceLine:
 
 
 def parse_invoice_register(entity: str, text: str) -> list[InvoiceLine]:
+    """CSV under a printed banner. Banners and the header can repeat at page breaks, so only rows
+    with the header's column count, other than the header itself, are read."""
     lines = text.splitlines()
-    start = next(i for i, l in enumerate(lines) if l.startswith("Invoice,"))
-    rows = csv.DictReader(io.StringIO("\n".join(lines[start:])))
+    header_line = next(l for l in lines if l.startswith("Invoice,"))
+    header = next(csv.reader([header_line]))
     out = []
-    for r in rows:
-        if not r.get("Invoice"):  # REPORT TOTAL row
+    for raw in csv.reader(lines[lines.index(header_line) + 1:]):
+        if len(raw) != len(header) or raw == header:
+            continue
+        r = dict(zip(header, raw))
+        if not r["Invoice"].strip():  # REPORT TOTAL row
             continue
         out.append(InvoiceLine(
             entity=entity,
@@ -105,9 +114,13 @@ class ArDoc:
 def parse_ar_open(text: str) -> list[ArDoc]:
     out = []
     lines = [l for l in text.splitlines() if l.strip() and not l.startswith("***")]
-    header = [h.strip() for h in lines[0].split("|")]
-    for l in lines[1:]:
-        r = dict(zip(header, (c.strip() for c in l.split("|"))))
+    start = next(i for i, l in enumerate(lines) if "|" in l and "DOC_NO" in l.upper())
+    header = [h.strip().upper() for h in lines[start].split("|")]
+    for l in lines[start + 1:]:
+        cells = [c.strip() for c in l.split("|")]
+        if len(cells) != len(header) or [c.upper() for c in cells] == header:
+            continue  # banner or repeated header at a page break
+        r = dict(zip(header, cells))
         out.append(ArDoc(
             entity=r["ENTITY"],
             customer_no=r["CUST_NO"],

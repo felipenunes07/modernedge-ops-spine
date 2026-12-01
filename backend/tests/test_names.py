@@ -39,3 +39,16 @@ def test_person_name_forms():
     assert name_score("Jelena", "Jelena", "Jovanovic") == 0.6
     assert name_score("Hector L.", "Hector", "Lopez") == 0.85
     assert name_score("Hector L.", "Hector", "Perez") == 0.0
+
+
+def test_accents_apostrophes_hyphens_and_compound_surnames():
+    assert name_score("Biljana Jovanović", "Biljana", "JOVANOVIĆ") == 1.0
+    assert name_score("Biljana Jovanovic", "Biljana", "JOVANOVIĆ") == 1.0
+    assert name_score("Sean O'Brien", "Sean", "O'BRIEN") == 1.0
+    assert name_score("Ana Smith-Jones", "Ana", "SMITH-JONES") == 1.0
+    assert name_score("Lucia de la Cruz", "Lucia", "DE LA CRUZ") == 1.0
+    assert name_score("Mary Ann Lee", "Mary Ann", "LEE") == 1.0
+    assert name_score("Cruz, Lucia", "Lucia", "DE LA CRUZ") == 0.85
+    assert name_score("Lucia Cruz", "Lucia", "CRUZ") == 1.0
+    assert name_score("Lucia Morales", "Lucia", "CRUZ") == 0.0
+    assert name_score("LOPEZ, ANA MARIA", "Ana", "LOPEZ") == 1.0

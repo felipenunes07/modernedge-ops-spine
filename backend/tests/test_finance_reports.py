@@ -62,3 +62,27 @@ def test_gl_labor_ties_to_its_own_totals():
     assert len(rep.lines) == 2
     assert rep.lines[1].week_ending == date(2026, 11, 1)
     assert sum(l.amount for l in rep.lines) == rep.dept_totals["410"] == rep.entity_total
+
+
+PAGED_INV = INV.replace(",,,,,,,,,REPORT TOTAL", """NORTHGATE BUILDING SERVICES LLC
+INVOICE REGISTER     PERIOD: 2026-10     PAGE 2
+
+Invoice,Inv Date,Cust No,Customer,Svc Period,Site,Ln,Type,Svc Date,Description,Amount
+NBS-40399,10/31/26,C-1001,Halcyon Properties,2026-10,Halcyon Twr,1,SUNDRY,,Extra,"1,000.00"
+,,,,,,,,,REPORT TOTAL""").replace('"71,611.78"', '"72,611.78"')
+
+
+def test_invoice_register_survives_a_page_break():
+    lines = parse_invoice_register("NBS", PAGED_INV)
+    assert [l.invoice for l in lines] == ["NBS-40311", "NBS-40314", "CM-NBS-40817", "NBS-40399"]
+    assert sum(l.amount for l in lines) == register_total(PAGED_INV) == Decimal("72611.78")
+
+
+def test_ar_open_with_a_banner_above_the_header():
+    docs = parse_ar_open("NORTHGATE BUILDING SERVICES LLC\nOPEN RECEIVABLES AS OF 31-OCT-26\n\n" + AR)
+    assert [d.doc_no for d in docs] == ["NBS-39784", "PMT-624621", "CM-NBS-40817"]
+
+
+def test_money_credit_suffix():
+    assert money("1,250.00 CR") == Decimal("-1250.00")
+    assert money("1,250.00 DR") == Decimal("1250.00")
