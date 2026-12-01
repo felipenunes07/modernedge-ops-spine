@@ -1,5 +1,7 @@
 import { useEffect, useState } from "react";
-import { Absence, api, ExceptionRow, Ref, RunInfo } from "./api";
+import { api, Ref, RunInfo } from "./api";
+import { Journey } from "./Journey";
+import { Loadable, useLoad } from "./useLoad";
 import { Billing } from "./Billing";
 import { BuildingView } from "./BuildingView";
 import { Chat } from "./Chat";
@@ -9,10 +11,9 @@ import { SourcePanel } from "./SourcePanel";
 
 type Tab = "kpis" | "building" | "payroll" | "billing" | "review" | "chat" | "exceptions";
 
-function Payroll({ onOpen }: { onOpen: (t: string, r: Ref[]) => void }) {
-  const [rows, setRows] = useState<Absence[]>([]);
-  useEffect(() => { api.absences().then(setRows); }, []);
-  return (
+function Payroll({ onOpen, onJourney }: { onOpen: (t: string, r: Ref[]) => void; onJourney: (id: number) => void }) {
+  const state = useLoad(api.absences);
+  return <Loadable state={state} what="payroll decisions">{(rows) => (
     <section className="card">
       <div className="card-head"><h2>Call-outs to payroll ({rows.length})</h2><span className="muted">One row per absence decided; the status is what payroll reports</span></div>
       <div className="scroll-x">
@@ -21,28 +22,28 @@ function Payroll({ onOpen }: { onOpen: (t: string, r: Ref[]) => void }) {
           <tbody>{rows.map((a) => (
             <tr key={a.id}>
               <td className="num">{a.date}</td>
-              <td>{a.employee_name ?? <span className="muted">unknown</span>}</td>
+              <td><button className="link" title="Open the full journey of this absence" onClick={() => onJourney(a.id)}>{a.employee_name ?? "unknown worker"}</button></td>
               <td className="small">{a.building}</td>
               <td className="small">{a.kind?.replace("_", " ").toLowerCase()}</td>
               <td><code>{a.code}</code></td>
               <td><span className={`status ${a.decision === "written" ? "s-present" : "s-absent"}`}>{a.decision.replaceAll("_", " ")}</span></td>
               <td className="small">{a.submission_id} {a.final_status}</td>
               <td className="small">{a.decision === "written" ? a.rule : a.reason}</td>
-              <td><button className="link" onClick={() => onOpen(`${a.employee_name ?? "Absence"} ${a.date ?? ""}`, [{ source: a.source, ref: a.source_ref }, { source: `${a.source}_extraction`, ref: a.source_ref }])}>sources</button></td>
+              <td className="nowrap"><button className="link" onClick={() => onJourney(a.id)}>journey</button>{" "}
+                <button className="link" onClick={() => onOpen(`${a.employee_name ?? "Absence"} ${a.date ?? ""}`, [{ source: a.source, ref: a.source_ref }, { source: `${a.source}_extraction`, ref: a.source_ref }])}>sources</button></td>
             </tr>
           ))}</tbody>
         </table>
       </div>
     </section>
-  );
+  )}</Loadable>;
 }
 
 function Exceptions({ onOpen }: { onOpen: (t: string, r: Ref[]) => void }) {
-  const [rows, setRows] = useState<ExceptionRow[]>([]);
+  const state = useLoad(api.exceptions);
   const [filter, setFilter] = useState("");
-  useEffect(() => { api.exceptions().then(setRows); }, []);
-  const shown = rows.filter((r) => `${r.source} ${r.record_ref} ${r.issue}`.toLowerCase().includes(filter.toLowerCase()));
-  return (
+  const shown = (state.data ?? []).filter((r) => `${r.source} ${r.record_ref} ${r.issue}`.toLowerCase().includes(filter.toLowerCase()));
+  return <Loadable state={state} what="exceptions">{() => (
     <section className="card">
       <div className="card-head"><h2>Exceptions ({shown.length})</h2><input placeholder="Filter" value={filter} onChange={(e) => setFilter(e.target.value)} /></div>
       <table className="grid">
@@ -53,7 +54,7 @@ function Exceptions({ onOpen }: { onOpen: (t: string, r: Ref[]) => void }) {
         ))}</tbody>
       </table>
     </section>
-  );
+  )}</Loadable>;
 }
 
 export default function App() {
@@ -61,6 +62,7 @@ export default function App() {
   const [run, setRun] = useState<RunInfo | null>(null);
   const [panel, setPanel] = useState<{ title: string; refs: Ref[] } | null>(null);
   const [error, setError] = useState<string | null>(null);
+  const [journey, setJourney] = useState<number | null>(null);
   const open = (title: string, refs: Ref[]) => setPanel({ title, refs });
 
   useEffect(() => { api.run().then(setRun, (e) => setError(String(e))); }, []);
@@ -75,7 +77,7 @@ export default function App() {
       <header className="top">
         <div>
           <div className="eyebrow">Operations and financial spine</div>
-          <h1>{run ? `Period ${run.period}` : "Loading…"}</h1>
+          <h1>{run ? `Period ${run.period}` : error ? "No data" : "Loading…"}</h1>
         </div>
         {run && (
           <div className="facts">
@@ -91,15 +93,17 @@ export default function App() {
         <button key={k} className={tab === k ? "on" : ""} onClick={() => setTab(k)}>{label}</button>
       ))}</nav>
       <main>
-        {error && <p className="bad">The API has no stored run yet: {error}</p>}
+        {error && <div className="card load-error" role="alert"><strong>The API did not answer.</strong> <span className="muted">{error}</span>
+          <div className="small muted">Start the stack with docker compose up, or the API on port 8000 in development, then reload.</div></div>}
         {tab === "kpis" && <KpiPanel run={run} onOpen={open} />}
-        {tab === "building" && <BuildingView onOpen={open} />}
-        {tab === "payroll" && <Payroll onOpen={open} />}
+        {tab === "building" && <BuildingView onOpen={open} onJourney={setJourney} />}
+        {tab === "payroll" && <Payroll onOpen={open} onJourney={setJourney} />}
         {tab === "billing" && <Billing onOpen={open} />}
-        {tab === "review" && <ReviewQueue onOpen={open} />}
+        {tab === "review" && <ReviewQueue onOpen={open} onJourney={setJourney} />}
         {tab === "chat" && <Chat onOpen={open} />}
         {tab === "exceptions" && <Exceptions onOpen={open} />}
       </main>
+      {journey !== null && <Journey id={journey} onClose={() => setJourney(null)} onOpen={open} />}
       {panel && <SourcePanel title={panel.title} refs={panel.refs} onClose={() => setPanel(null)} />}
     </div>
   );

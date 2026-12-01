@@ -1,5 +1,6 @@
-import { useEffect, useState } from "react";
 import { api, ArBucket, Client, KpiFigures, KpiRow, money, pct, Ref, RunInfo } from "./api";
+import { Overview } from "./Overview";
+import { Loadable, useLoad } from "./useLoad";
 
 type Col = { key: keyof KpiFigures; label: string; fmt: (v: string | number) => string; refKey?: keyof KpiFigures; hint: string };
 
@@ -20,20 +21,20 @@ const COLS: Col[] = [
 ];
 
 export function KpiPanel({ run, onOpen }: { run: RunInfo | null; onOpen: (title: string, refs: Ref[]) => void }) {
-  const [rows, setRows] = useState<KpiRow[]>([]);
-  const [ar, setAr] = useState<ArBucket[]>([]);
-  const [clients, setClients] = useState<Client[]>([]);
-  const [error, setError] = useState<string | null>(null);
+  const state = useLoad(api.kpis);
+  return (
+    <Loadable state={state} what="the KPIs">
+      {(d) => <KpiBody rows={d.buildings} ar={d.ar_aging} clients={d.clients} run={run} onOpen={onOpen} />}
+    </Loadable>
+  );
+}
 
-  useEffect(() => {
-    api.kpis().then((d) => { setRows(d.buildings); setAr(d.ar_aging); setClients(d.clients); }, (e) => setError(String(e)));
-  }, []);
-
-  if (error) return <p className="bad">{error}</p>;
+function KpiBody({ rows, ar, clients, run, onOpen }: { rows: KpiRow[]; ar: ArBucket[]; clients: Client[]; run: RunInfo | null; onOpen: (title: string, refs: Ref[]) => void }) {
   const arTotal = ar.reduce((s, b) => s + b.open_amount, 0);
 
   return (
     <div className="stack">
+      <Overview rows={rows} ar={ar} run={run} onOpen={onOpen} />
       <section className="card">
         <div className="card-head">
           <h2>KPIs by building</h2>

@@ -3,7 +3,7 @@ import { Absence, api, ExceptionRow, Ref } from "./api";
 
 const CODES = ["SKP", "SKU", "LTN", "CLN", "BRV", "JRY", "FEM", "PER"];
 
-function Item({ a, onDone, onOpen }: { a: Absence; onDone: () => void; onOpen: (t: string, r: Ref[]) => void }) {
+function Item({ a, onDone, onOpen, onJourney }: { a: Absence; onDone: () => void; onOpen: (t: string, r: Ref[]) => void; onJourney: (id: number) => void }) {
   const [code, setCode] = useState(a.code ?? "");
   const [note, setNote] = useState("");
   const [busy, setBusy] = useState(false);
@@ -29,6 +29,7 @@ function Item({ a, onDone, onOpen }: { a: Absence; onDone: () => void; onOpen: (
           <h3>{a.employee_name ?? "Unidentified worker"} · {a.date ?? "date unknown"} {a.shift ? `· ${a.shift.toLowerCase()}` : ""}</h3>
           <div className="muted small">{a.building ?? "building unknown"} · {a.source.replace("_", " ")} {a.source_ref} · received {a.received_at?.replace("T", " ").slice(0, 16)} ({a.received_basis})</div>
         </div>
+        <button className="link" onClick={() => onJourney(a.id)}>journey</button>
         <button className="link" onClick={() => onOpen(`${a.source} ${a.source_ref}`, [{ source: a.source, ref: a.source_ref }, ...(a.employee_id ? [{ source: "employee", ref: a.employee_id }] : [])])}>sources</button>
       </div>
       <blockquote>{a.message}</blockquote>
@@ -51,7 +52,7 @@ function Item({ a, onDone, onOpen }: { a: Absence; onDone: () => void; onOpen: (
   );
 }
 
-export function ReviewQueue({ onOpen }: { onOpen: (title: string, refs: Ref[]) => void }) {
+export function ReviewQueue({ onOpen, onJourney }: { onOpen: (title: string, refs: Ref[]) => void; onJourney: (id: number) => void }) {
   const [items, setItems] = useState<Absence[]>([]);
   const [low, setLow] = useState<ExceptionRow[]>([]);
   const load = () => api.review().then((d) => { setItems(d.absences); setLow(d.low_confidence_exceptions); });
@@ -65,7 +66,7 @@ export function ReviewQueue({ onOpen }: { onOpen: (title: string, refs: Ref[]) =
           <span className="muted">Nothing here was written to payroll. Approving writes it once, with the code you choose, and logs who decided.</span>
         </div>
       </section>
-      {items.map((a) => <Item key={a.id} a={a} onDone={load} onOpen={onOpen} />)}
+      {items.map((a) => <Item key={a.id} a={a} onDone={load} onOpen={onOpen} onJourney={onJourney} />)}
       {items.length === 0 && <p className="muted">Nothing is waiting for review.</p>}
       <section className="card">
         <div className="card-head"><h2>Low-confidence records ({low.length})</h2><span className="muted">Resolved automatically with doubt, or not resolved</span></div>

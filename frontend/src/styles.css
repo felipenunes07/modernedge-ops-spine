@@ -12,6 +12,7 @@
   --warn-soft: #fbf0dc;
   --bad: #b3261e;
   --bad-soft: #fbe5e3;
+  --series: #2d5bd7;
   --mono: ui-monospace, "SFMono-Regular", Menlo, Consolas, monospace;
   color-scheme: light;
 }
@@ -19,7 +20,7 @@
   :root {
     --bg: #141517; --card: #1c1d20; --ink: #ececea; --muted: #9a9ca2; --line: #2e3034;
     --accent: #7c9cf0; --accent-soft: #232b40; --good: #6cc496; --good-soft: #1d2e25;
-    --warn: #e6ad55; --warn-soft: #33291a; --bad: #f08a80; --bad-soft: #3a2220; color-scheme: dark;
+    --series: #6b8ef0; --warn: #e6ad55; --warn-soft: #33291a; --bad: #f08a80; --bad-soft: #3a2220; color-scheme: dark;
   }
 }
 * { box-sizing: border-box; }
@@ -97,3 +98,38 @@ blockquote { margin: 8px 0; padding: 8px 12px; border-left: 3px solid var(--line
 .ask input { flex: 1; padding: 10px 12px; }
 @media (max-width: 640px) { .two { grid-template-columns: 1fr; } .app { padding: 12px 12px 60px; } }
 table.grid code { white-space: nowrap; }
+
+.nowrap { white-space: nowrap; }
+.sr-only { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); }
+.load-error { border-color: var(--bad); display: flex; flex-direction: column; gap: 6px; align-items: flex-start; }
+.tiles { display: grid; grid-template-columns: repeat(auto-fit, minmax(170px, 1fr)); gap: 10px; }
+.tile { display: flex; flex-direction: column; gap: 2px; text-align: left; background: var(--card); color: var(--ink); border: 1px solid var(--line); border-radius: 10px; padding: 12px 14px; }
+.tile:hover { border-color: var(--accent); }
+.tile-label { font-size: 12px; color: var(--muted); }
+.tile-value { font-size: 22px; font-weight: 700; font-variant-numeric: tabular-nums; }
+.tile-sub { font-size: 12px; color: var(--muted); }
+.alerts { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 6px; }
+.alert { display: grid; grid-template-columns: auto 1fr auto; gap: 10px; align-items: baseline; padding: 6px 8px; border-radius: 6px; background: var(--bg); }
+.alert-badge { font-size: 11px; font-weight: 700; padding: 1px 8px; border-radius: 999px; white-space: nowrap; }
+.a-critical .alert-badge { background: var(--bad-soft); color: var(--bad); }
+.a-warning .alert-badge { background: var(--warn-soft); color: var(--warn); }
+.a-info .alert-badge { background: var(--accent-soft); color: var(--accent); }
+.charts { display: flex; flex-direction: column; gap: 18px; }
+.bars { margin: 0; }
+.bars figcaption { font-weight: 600; margin-bottom: 6px; }
+.bar-row { display: grid; grid-template-columns: 130px 1fr 56px; gap: 8px; align-items: center; width: 100%; background: none; border: none; color: var(--ink); padding: 3px 0; border-radius: 0; }
+.bar-row:hover .bar-label, .bar-row:focus .bar-label { color: var(--accent); }
+.bar-label { font-size: 12px; text-align: left; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.bar-track { position: relative; height: 14px; border-left: 1px solid var(--line); }
+.bar-fill { display: block; height: 14px; background: var(--series); border-radius: 0 4px 4px 0; }
+.bar-value { font-size: 12px; text-align: right; font-variant-numeric: tabular-nums; }
+.bar-tip { position: absolute; left: 0; bottom: 18px; z-index: 5; background: var(--card); border: 1px solid var(--line); box-shadow: 0 4px 12px rgba(0,0,0,.15); border-radius: 6px; padding: 6px 8px; font-size: 12px; white-space: nowrap; text-align: left; }
+.journey { width: min(640px, 100vw); }
+.steps { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 4px; }
+.step { display: grid; grid-template-columns: 28px 1fr; gap: 10px; padding: 8px 0; border-bottom: 1px solid var(--line); }
+.step-n { width: 24px; height: 24px; border-radius: 50%; background: var(--accent-soft); color: var(--accent); display: grid; place-items: center; font-size: 12px; font-weight: 700; }
+.step-head { display: flex; justify-content: space-between; align-items: baseline; gap: 8px; }
+.step-body p { margin: 4px 0; }
+.facts-list { margin: 4px 0; padding-left: 18px; }
+.code-big { font-size: 16px; font-weight: 700; padding: 2px 8px; background: var(--accent-soft); border-radius: 6px; margin-right: 6px; }
+@media (max-width: 640px) { .bar-row { grid-template-columns: 96px 1fr 48px; } }

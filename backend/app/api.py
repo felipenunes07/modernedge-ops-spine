@@ -220,3 +220,47 @@ class Question(BaseModel):
 @app.post("/api/chat")
 def ask(body: Question):
     return chat.ask(settings, body.question[:2000])
+
+
+SHIFT_START = {"DAY": "07:00", "NIGHT": "16:00"}
+
+
+@app.get("/api/absences/{absence_id}/journey")
+def journey(absence_id: int):
+    """One absence end to end: message, reading, identity, union rule, payroll, coverage, money."""
+    rows = q("SELECT * FROM absence WHERE id = %s", [absence_id])
+    if not rows:
+        raise HTTPException(404, "no such absence")
+    a = rows[0]
+
+    def record(source, ref):
+        r = q("SELECT source, ref, data FROM source_record WHERE source = %s AND ref = %s", [source, ref])
+        return r[0] if r else None
+
+    notice_hours = None
+    if a["received_at"] and a["date"] and a["shift"] in SHIFT_START:
+        start = datetime.combine(a["date"], datetime.strptime(SHIFT_START[a["shift"]], "%H:%M").time())
+        notice_hours = round((start - a["received_at"]).total_seconds() / 3600, 2)
+    employee = q("SELECT * FROM employee WHERE id = %s", [a["employee_id"]]) if a["employee_id"] else []
+    building = q("SELECT * FROM building WHERE name = %s", [a["building"]]) if a["building"] else []
+    coverage = q("SELECT * FROM coverage WHERE (absent_employee_id = %s AND date = %s) OR posting_id = %s "
+                 "ORDER BY posting_id", [a["employee_id"], a["date"], a["posting_id"]])
+    invoices = [record("invoice_line", c["invoice_ref"]) for c in coverage if c["invoice_ref"]]
+    key = f"ME:{a['source']}:{a['source_ref']}:{a['date']}"
+    payroll_log = q("SELECT at, data FROM audit_log WHERE data->>'key' = %s OR data->'body'->>'note' LIKE %s "
+                    "ORDER BY id DESC LIMIT 20", [key, key + "%"])
+    reviews = q("SELECT * FROM review_action WHERE source = %s AND source_ref = %s AND date IS NOT DISTINCT FROM %s "
+                "ORDER BY at", [a["source"], a["source_ref"], a["date"]])
+    return {
+        "absence": a,
+        "message": record(a["source"], a["source_ref"]),
+        "duplicates": [record(s, r) for s, r in (a["duplicates"] or [])],
+        "extraction": record(f"{a['source']}_extraction", a["source_ref"]),
+        "employee": employee[0] if employee else None,
+        "building": building[0] if building else None,
+        "notice": {"hours": notice_hours, "required": 4, "shift_start": SHIFT_START.get(a["shift"] or "")},
+        "coverage": coverage,
+        "invoices": [i for i in invoices if i],
+        "payroll_log": payroll_log,
+        "reviews": reviews,
+    }

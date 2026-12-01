@@ -12,7 +12,9 @@ const STATUS_LABEL: Record<string, string> = {
   "unexpected punch": "Unexpected punch",
 };
 
-export function BuildingView({ onOpen }: { onOpen: (title: string, refs: Ref[]) => void }) {
+export function BuildingView({ onOpen, onJourney }: { onOpen: (title: string, refs: Ref[]) => void; onJourney: (id: number) => void }) {
+  const [loadError, setLoadError] = useState<string | null>(null);
+  const [absenceIds, setAbsenceIds] = useState<Record<string, number>>({});
   const [buildings, setBuildings] = useState<{ name: string }[]>([]);
   const [building, setBuilding] = useState<string>("");
   const [days, setDays] = useState<DaySummary[]>([]);
@@ -21,7 +23,8 @@ export function BuildingView({ onOpen }: { onOpen: (title: string, refs: Ref[]) 
   const [view, setView] = useState<ShiftView | null>(null);
 
   useEffect(() => {
-    api.buildings().then((b) => { setBuildings(b); if (b[0]) setBuilding(b[0].name); });
+    api.buildings().then((b) => { setBuildings(b); if (b[0]) setBuilding(b[0].name); }, (e) => setLoadError(String(e)));
+    api.absences().then((rows) => setAbsenceIds(Object.fromEntries(rows.filter((a) => a.employee_id && a.date).map((a) => [`${a.employee_id}|${a.date}`, a.id]))), () => {});
   }, []);
   useEffect(() => {
     if (!building) return;
@@ -37,6 +40,8 @@ export function BuildingView({ onOpen }: { onOpen: (title: string, refs: Ref[]) 
   const dates = useMemo(() => [...new Set(days.map((d) => d.date))], [days]);
   const cell = (d: string, s: string) => days.find((x) => x.date === d && x.shift === s);
 
+  if (loadError) return <div className="card load-error" role="alert"><strong>Could not load the buildings.</strong> <span className="muted">{loadError}</span></div>;
+  if (!buildings.length) return <p className="muted">Loading buildings…</p>;
   return (
     <div className="stack">
       <section className="card">
@@ -93,7 +98,10 @@ export function BuildingView({ onOpen }: { onOpen: (title: string, refs: Ref[]) 
                   <td className="num">{hhmm(r.clock_out)}{r.clock_out && r.clock_out.slice(0, 10) !== view.date ? <span className="muted small"> +1</span> : null}</td>
                   <td>{r.why}</td>
                   <td><code>{r.code}</code></td>
-                  <td><button className="link" onClick={() => onOpen(`${r.employee_name ?? "Open post"} on ${view.date}`, r.refs)}>sources</button></td>
+                  <td className="nowrap">
+                    {r.status === "absent" && absenceIds[`${r.employee_id}|${view.date}`] !== undefined &&
+                      <><button className="link" onClick={() => onJourney(absenceIds[`${r.employee_id}|${view.date}`])}>journey</button>{" "}</>}
+                    <button className="link" onClick={() => onOpen(`${r.employee_name ?? "Open post"} on ${view.date}`, r.refs)}>sources</button></td>
                 </tr>
               ))}
             </tbody>
