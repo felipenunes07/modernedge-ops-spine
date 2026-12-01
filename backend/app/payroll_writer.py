@@ -157,32 +157,37 @@ class PayrollWriter:
                 return
         self._hold(sub, "payroll unavailable after 8 attempts")
 
-    def reconcile(self, subs: list[Submission]) -> bool:
-        """Exactly one live submission per written absence; void every other submission of ours.
-        False when payroll could not be read, so the run can say the check did not happen."""
+    def reconcile(self, subs: list[Submission]) -> list[str] | None:
+        """One live submission per absence written this run: void its duplicates. A submission of ours for an
+        absence this run did not write (the message could not be read, or is now held) is left in place and
+        returned, so a person decides; a run must never undo payroll it did not re-decide.
+        None when payroll could not be read."""
         try:
-            self._reconcile(subs)
-            return True
+            return self._reconcile(subs)
         except (ApiError, httpx.HTTPError) as e:
             self.audit.write("reconcile_failed", error=str(e))
-            return False
+            return None
 
-    def _reconcile(self, subs: list[Submission]) -> None:
-        wanted = {s.submission_id for s in subs if s.decision == "written" and s.submission_id}
+    def _reconcile(self, subs: list[Submission]) -> list[str]:
         by_key = {s.key: s for s in subs if s.decision == "written"}
+        orphans = []
         for s in self.c.absences():
             note = s.get("note") or ""
             if not note.startswith(KEY_PREFIX) or s["status"] not in LIVE:
                 continue
-            key = note.split(" | ")[0]
-            if s["submission_id"] in wanted:
+            owner = by_key.get(note.split(" | ")[0])
+            if owner is None:
+                orphans.append(s["submission_id"])
                 continue
-            owner = by_key.get(key)
-            if owner and not owner.submission_id and s["code"] == owner.event.coded.code:
+            if s["submission_id"] == owner.submission_id:
+                continue
+            if not owner.submission_id and s["code"] == owner.event.coded.code:
                 owner.submission_id = s["submission_id"]
-                wanted.add(s["submission_id"])
                 continue
-            self._void(s, "reconciliation: not the submission of record for its absence")
+            self._void(s, "reconciliation: duplicate of the submission of record for this absence")
+        if orphans:
+            self.audit.write("orphans_left_in_place", submission_ids=orphans)
+        return orphans
 
     def settle(self, subs: list[Submission]) -> None:
         """Wait for payroll to process our submissions and record the status it reports."""

@@ -241,9 +241,13 @@ def process(s: Settings, snap: ApiSnapshot, reader, payroll, store=None) -> RunR
         writer.write(sub)
         subs.append(sub)
     if not writer.dry_run:
-        if not writer.reconcile(subs):
+        orphans = writer.reconcile(subs)
+        if orphans is None:
             xlog.add("payroll", "reconciliation", "payroll could not be read after writing",
                      "duplicate check not done this run; rerun to converge", 0.0)
+        for sid in orphans or []:
+            xlog.add("payroll", sid, "payroll holds an earlier submission of ours for an absence this run did not write",
+                     "left in place; a person should confirm or void it", 0.5)
         writer.settle(subs)
     for sub in subs:
         ev = sub.event

@@ -1,0 +1,127 @@
+export type Ref = { source: string; ref: string };
+
+export type KpiFigures = {
+  building: string;
+  contracted_headcount: number;
+  active_headcount: number;
+  headcount_variance: number;
+  scheduled_shifts: number;
+  callout_shifts: number;
+  callout_rate: string;
+  fill_rate: string;
+  overtime_hours: string;
+  overtime_dollars: string;
+  revenue: string;
+  labor_cost: string;
+  gross_margin: string;
+  gross_margin_pct: string;
+  unbilled_coverage_count: number;
+  unbilled_coverage_dollars: string;
+};
+
+export type KpiRow = {
+  building: string;
+  client: string;
+  pricing: string;
+  figures: KpiFigures;
+  refs: Partial<Record<keyof KpiFigures, Ref[]>>;
+};
+
+export type Tie = {
+  check: string;
+  scope: string;
+  left_label: string;
+  left: string;
+  right_label: string;
+  right: string;
+  diff: string;
+  exact: boolean;
+  ok: boolean;
+};
+
+export type RunInfo = {
+  id: number;
+  finished_at: string;
+  period: string;
+  summary: { absences: number; written: number; held: number; exceptions: number; payroll_mode: string; ties_ok: boolean };
+  ties: Tie[];
+};
+
+export type RosterRow = {
+  employee_id: string | null;
+  employee_name: string | null;
+  role: "assigned" | "covering" | "open post";
+  status: string;
+  clock_in: string | null;
+  clock_out: string | null;
+  code: string | null;
+  why: string | null;
+  posting_id: string | null;
+  refs: Ref[];
+};
+
+export type ShiftView = { building: string; date: string; shift: string; contracted: number | null; on_post?: number; rows: RosterRow[] };
+
+export type DaySummary = { date: string; shift: string; contracted: number; on_post: number; absent: number; open_posts: number; no_punch: number };
+
+export type Absence = {
+  id: number;
+  source: string;
+  source_ref: string;
+  employee_id: string | null;
+  employee_name: string | null;
+  payroll_id: number | null;
+  date: string | null;
+  shift: string | null;
+  building: string | null;
+  kind: string | null;
+  code: string | null;
+  rule: string | null;
+  decision: string;
+  submission_id: string | null;
+  final_status: string | null;
+  reason: string;
+  confidence: number;
+  received_at: string | null;
+  received_basis: string;
+  message: string;
+  summary: string | null;
+  notes: string[];
+  actions: { action: string; code: string | null; note: string; result: string; at: string }[] | null;
+};
+
+export type ExceptionRow = { id: number; source: string; record_ref: string; issue: string; action_taken: string; confidence: number };
+
+export type SourceRecord = { source: string; ref: string; data: Record<string, unknown> };
+
+export type ChatAnswer = { answerable: boolean; answer: string; citations: Ref[]; rejected_citations: Ref[]; queries: string[] };
+
+async function req<T>(path: string, init?: RequestInit): Promise<T> {
+  const res = await fetch(path, { headers: { "content-type": "application/json" }, ...init });
+  if (!res.ok) throw new Error(`${res.status} ${await res.text()}`);
+  return res.json() as Promise<T>;
+}
+
+export const api = {
+  run: () => req<RunInfo>("/api/run"),
+  kpis: () => req<{ buildings: KpiRow[]; ar_aging: { bucket: string; open_amount: number }[] }>("/api/kpis"),
+  buildings: () => req<{ name: string; client: string; pricing: string; day_posts: number; night_posts: number }[]>("/api/buildings"),
+  days: (b: string) => req<DaySummary[]>(`/api/buildings/${encodeURIComponent(b)}/days`),
+  shift: (b: string, day: string, shift: string) =>
+    req<ShiftView>(`/api/buildings/${encodeURIComponent(b)}/shift?day=${day}&shift=${shift}`),
+  sources: (refs: Ref[]) => req<SourceRecord[]>("/api/sources/batch", { method: "POST", body: JSON.stringify({ refs }) }),
+  review: () => req<{ absences: Absence[]; low_confidence_exceptions: ExceptionRow[] }>("/api/review"),
+  decide: (id: number, action: "approve" | "reject", code: string | null, note: string) =>
+    req<{ result: string; submission_id?: string; final_status?: string; reason?: string }>(`/api/review/${id}`, {
+      method: "POST",
+      body: JSON.stringify({ action, code, note }),
+    }),
+  absences: () => req<Absence[]>("/api/absences"),
+  exceptions: () => req<ExceptionRow[]>("/api/exceptions"),
+  chat: (question: string) => req<ChatAnswer>("/api/chat", { method: "POST", body: JSON.stringify({ question }) }),
+};
+
+export const money = (v: string | number) =>
+  Number(v).toLocaleString("en-US", { style: "currency", currency: "USD", minimumFractionDigits: 2 });
+export const pct = (v: string | number) => `${(Number(v) * 100).toFixed(1)}%`;
+export const hhmm = (v: string | null) => (v ? v.slice(11, 16) : "");

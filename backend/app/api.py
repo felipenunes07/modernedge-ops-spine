@@ -1,0 +1,189 @@
+"""HTTP API for the interface. Read endpoints serve the stored run; every figure carries its source refs."""
+
+from datetime import date, datetime
+from decimal import Decimal
+from types import SimpleNamespace
+
+import psycopg
+from fastapi import FastAPI, HTTPException
+from fastapi.middleware.cors import CORSMiddleware
+from psycopg.rows import dict_row
+from pydantic import BaseModel
+
+from . import chat
+from .clients import PayrollClient
+from .config import Settings
+from .payroll_writer import Audit, PayrollWriter, Submission
+from .store import Store
+
+settings = Settings()
+store = Store(settings.database_url)
+app = FastAPI(title="ModernEdge ops spine")
+app.add_middleware(CORSMiddleware, allow_origins=["*"], allow_methods=["*"], allow_headers=["*"])
+
+
+def q(sql: str, params=None) -> list[dict]:
+    with psycopg.connect(settings.database_url, row_factory=dict_row) as c:
+        rows = c.execute(sql, params or []).fetchall()
+    return [{k: (float(v) if isinstance(v, Decimal) else v) for k, v in r.items()} for r in rows]
+
+
+@app.get("/api/health")
+def health():
+    return {"status": "ok"}
+
+
+@app.get("/api/run")
+def run_info():
+    runs = q("SELECT id, finished_at, period, summary FROM run ORDER BY id DESC LIMIT 1")
+    if not runs:
+        raise HTTPException(404, "no run stored yet")
+    return {**runs[0], "ties": [t["data"] for t in q("SELECT data FROM tie ORDER BY id")]}
+
+
+@app.get("/api/kpis")
+def kpis():
+    rows = q("SELECT k.building, k.figures, k.refs, b.client, b.pricing FROM kpi k JOIN building b ON b.name = k.building "
+             "ORDER BY k.building")
+    return {"buildings": rows, "ar_aging": q("SELECT bucket, open_amount FROM ar_bucket ORDER BY position")}
+
+
+@app.get("/api/buildings")
+def buildings():
+    return q("SELECT name, client, pricing, coverage_billable, backup_template, day_posts, night_posts FROM building "
+             "ORDER BY name")
+
+
+@app.get("/api/buildings/{name}/shift")
+def building_shift(name: str, day: date, shift: str):
+    rows = q("SELECT * FROM shift_roster WHERE building = %s AND date = %s AND shift = %s "
+             "ORDER BY role, status, employee_name", [name, day, shift.upper()])
+    if not rows:
+        return {"building": name, "date": day, "shift": shift.upper(), "contracted": None, "rows": []}
+    on_post = sum(1 for r in rows if r["status"] in ("present", "replacement", "overtime"))
+    return {"building": name, "date": day, "shift": shift.upper(), "contracted": rows[0]["contracted"],
+            "on_post": on_post, "rows": rows}
+
+
+@app.get("/api/buildings/{name}/days")
+def building_days(name: str):
+    return q("SELECT date, shift, contracted, count(*) FILTER (WHERE status IN ('present','replacement','overtime')) "
+             "AS on_post, count(*) FILTER (WHERE status = 'absent') AS absent, "
+             "count(*) FILTER (WHERE role = 'open post') AS open_posts, "
+             "count(*) FILTER (WHERE status = 'no punch') AS no_punch "
+             "FROM shift_roster WHERE building = %s GROUP BY date, shift, contracted ORDER BY date, shift", [name])
+
+
+@app.get("/api/sources/{source}/{ref:path}")
+def source_record(source: str, ref: str):
+    rows = q("SELECT source, ref, data FROM source_record WHERE source = %s AND ref = %s", [source, ref])
+    if not rows:
+        raise HTTPException(404, f"no {source} record {ref}")
+    return rows[0]
+
+
+class RefList(BaseModel):
+    refs: list[dict]
+
+
+@app.post("/api/sources/batch")
+def source_batch(body: RefList):
+    pairs = [(r.get("source", ""), r.get("ref", "")) for r in body.refs][:500]
+    if not pairs:
+        return []
+    return q("SELECT source, ref, data FROM source_record WHERE (source, ref) IN "
+             "(SELECT * FROM unnest(%s::text[], %s::text[]))", [[p[0] for p in pairs], [p[1] for p in pairs]])
+
+
+@app.get("/api/absences")
+def absences(decision: str | None = None):
+    sql = "SELECT * FROM absence" + (" WHERE decision = %s" if decision else "") + " ORDER BY date, source, source_ref"
+    return q(sql, [decision] if decision else [])
+
+
+@app.get("/api/review")
+def review_queue():
+    return {
+        "absences": q("SELECT a.*, (SELECT json_agg(r ORDER BY r.at) FROM review_action r WHERE r.source = a.source "
+                      "AND r.source_ref = a.source_ref AND r.date IS NOT DISTINCT FROM a.date) AS actions "
+                      "FROM absence a WHERE a.decision = 'held_for_review' ORDER BY a.date"),
+        "low_confidence_exceptions": q("SELECT * FROM exception WHERE confidence < %s ORDER BY confidence, source",
+                                       [settings.review_threshold]),
+    }
+
+
+class ReviewDecision(BaseModel):
+    action: str  # approve | reject
+    code: str | None = None
+    note: str = ""
+
+
+@app.post("/api/review/{absence_id}")
+def review(absence_id: int, body: ReviewDecision):
+    rows = q("SELECT * FROM absence WHERE id = %s", [absence_id])
+    if not rows:
+        raise HTTPException(404, "no such absence")
+    a = rows[0]
+    if a["decision"] != "held_for_review":
+        raise HTTPException(409, f"absence is already {a['decision']}")
+    if body.action == "reject":
+        _record(a, "reject", None, body.note, None, "not written")
+        _set(absence_id, "rejected", None, None, f"rejected in review: {body.note}")
+        return {"result": "rejected"}
+    if body.action != "approve" or not body.code:
+        raise HTTPException(422, "approve needs a code")
+    if not (a["payroll_id"] and a["date"]):
+        raise HTTPException(422, "absence has no payroll employee or date; it cannot be written")
+    payroll = PayrollClient(settings)
+    valid = {c["code"] for c in payroll.codes()}
+    if body.code not in valid:
+        raise HTTPException(422, f"payroll does not accept code {body.code}")
+    ev = SimpleNamespace(
+        employee=SimpleNamespace(payroll_id=a["payroll_id"]), date=a["date"],
+        coded=SimpleNamespace(code=body.code, rule=f"approved in review: {body.note}"[:120]),
+        received_at=a["received_at"] or datetime.combine(a["date"], datetime.min.time()),
+        message=SimpleNamespace(source=a["source"], ref=a["source_ref"]))
+    sub = Submission(ev, f"ME:{a['source']}:{a['source_ref']}:{a['date']}", "written")
+    writer = PayrollWriter(payroll, Audit(settings.output_dir / "payroll_audit.jsonl", store),
+                           dry_run=settings.payroll_mode == "dry-run", settle_timeout=30)
+    writer.write(sub)
+    if sub.decision == "written":
+        writer.settle([sub])
+        _set(absence_id, "written", sub.submission_id, sub.final_status, f"approved in review: {body.note}", body.code)
+    _record(a, "approve", body.code, body.note, sub.submission_id, sub.decision + (f" ({sub.reason})" if sub.reason else ""))
+    return {"result": sub.decision, "submission_id": sub.submission_id, "final_status": sub.final_status,
+            "reason": sub.reason}
+
+
+def _record(a, action, code, note, submission_id, result):
+    with psycopg.connect(settings.database_url) as c:
+        c.execute("INSERT INTO review_action (source, source_ref, date, action, code, note, submission_id, result) "
+                  "VALUES (%s,%s,%s,%s,%s,%s,%s,%s)",
+                  [a["source"], a["source_ref"], a["date"], action, code, note, submission_id, result])
+
+
+def _set(absence_id, decision, submission_id, final_status, reason, code=None):
+    with psycopg.connect(settings.database_url) as c:
+        c.execute("UPDATE absence SET decision = %s, submission_id = %s, final_status = %s, reason = %s, "
+                  "code = COALESCE(%s, code) WHERE id = %s",
+                  [decision, submission_id, final_status, reason, code, absence_id])
+
+
+@app.get("/api/exceptions")
+def exceptions():
+    return q("SELECT * FROM exception ORDER BY confidence, source")
+
+
+@app.get("/api/coverage")
+def coverage(building: str | None = None):
+    sql = "SELECT * FROM coverage" + (" WHERE building = %s" if building else "") + " ORDER BY date, posting_id"
+    return q(sql, [building] if building else [])
+
+
+class Question(BaseModel):
+    question: str
+
+
+@app.post("/api/chat")
+def ask(body: Question):
+    return chat.ask(settings, body.question[:2000])

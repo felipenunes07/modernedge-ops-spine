@@ -1,0 +1,59 @@
+# One command: `docker compose up --build`.
+# The client systems run separately (package mock_systems, or the evaluator's copies); point at them with
+# PAYROLL_URL, DISPATCH_URL and FINANCE_URL. Defaults reach the mock systems on this machine's ports.
+# Put ANTHROPIC_API_KEY in .env next to this file.
+
+x-backend: &backend
+  build: ./backend
+  extra_hosts: ["host.docker.internal:host-gateway"]
+  environment: &backend-env
+    DATA_DIR: /data
+    OUTPUT_DIR: /output
+    LLM_CACHE_DIR: /cache/llm
+    RAW_DIR: /cache/raw
+    DATABASE_URL: postgresql://spine:spine@db:5432/spine
+    PAYROLL_URL: ${PAYROLL_URL:-http://host.docker.internal:8081}
+    DISPATCH_URL: ${DISPATCH_URL:-http://host.docker.internal:8082}
+    FINANCE_URL: ${FINANCE_URL:-http://host.docker.internal:8083}
+    ANTHROPIC_API_KEY: ${ANTHROPIC_API_KEY:-}
+    PAYROLL_MODE: ${PAYROLL_MODE:-live}
+    PERIOD: ${PERIOD:-}
+  volumes:
+    - ${DATA_DIR:-./data}:/data:ro
+    - ./output:/output
+    - cache:/cache
+
+services:
+  db:
+    image: postgres:16-alpine
+    environment:
+      POSTGRES_USER: spine
+      POSTGRES_PASSWORD: spine
+      POSTGRES_DB: spine
+    volumes: [pgdata:/var/lib/postgresql/data]
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U spine"]
+      interval: 2s
+      retries: 30
+
+  pipeline:
+    <<: *backend
+    command: ["python", "-m", "app", "run"]
+    depends_on:
+      db: { condition: service_healthy }
+
+  api:
+    <<: *backend
+    command: ["python", "-m", "app", "serve"]
+    ports: ["8000:8000"]
+    depends_on:
+      pipeline: { condition: service_completed_successfully }
+
+  web:
+    build: ./frontend
+    ports: ["3000:80"]
+    depends_on: [api]
+
+volumes:
+  pgdata:
+  cache:

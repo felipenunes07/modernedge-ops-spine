@@ -1,0 +1,172 @@
+"""Answer questions from the data only.
+
+The model gets one tool, a read-only SQL query over the run's tables, and must finish with a JSON
+answer that cites the (source, ref) records it used. The answer is then checked here: every citation
+must exist in source_record, and an answer with no valid citation is not presented as an answer.
+"""
+
+import json
+import logging
+import re
+from decimal import Decimal
+
+import anthropic
+import psycopg
+from pydantic import BaseModel, Field, ValidationError
+
+from .config import Settings
+
+log = logging.getLogger(__name__)
+MAX_ROWS = 200
+MAX_TURNS = 10
+
+
+class Citation(BaseModel):
+    source: str
+    ref: str
+
+
+class ChatAnswer(BaseModel):
+    answerable: bool = Field(description="False when the data cannot answer the question")
+    answer: str = Field(description="The answer in plain words, every figure taken from query results")
+    citations: list[Citation] = Field(description="source_record keys of the records the answer rests on")
+
+
+SYSTEM = """You answer questions about a building-services company's October operations and finances using
+ONLY the Postgres data you can query with the run_sql tool. Never use outside knowledge, never estimate, never
+invent a number, name or record. If the data cannot answer, say so and set answerable to false.
+
+Tables (Postgres):
+- building(name, client, contractor, department, pricing, markup, fixed_fee, coverage_billable, backup_template,
+  day_posts, night_posts, ...)  cite as source='contract', ref=name
+- employee(id, name, job_class, union_member, employment_type, shift, hire_date, termination_date, home_building,
+  payroll_id, payroll_status)  cite as source='employee', ref=id
+- absence(source, source_ref, employee_id, employee_name, date, shift, building, kind, code, rule, decision
+  ['written'|'held_for_review'], submission_id, final_status, reason, received_at, message, summary)
+  cite as source=absence.source, ref=absence.source_ref
+- coverage(posting_id, building, date, shift ['D'|'N'], reason ['CALLOUT'|'VACATION'], status, absent_text,
+  covering_name, fill_type ['STANDARD'|'OT'], overtime_dollars, billable, invoice_ref, invoiced_amount)
+  cite as source='dispatch_posting', ref=posting_id
+- invoice_line(ref, entity, invoice, invoice_date, customer, service_period, building, type, service_date,
+  description, amount)  cite as source='invoice_line', ref=ref
+- gl_line(ref, entity, dept, building, account, account_name, week_ending, amount)  cite as source='gl_line'
+- ar_item(doc_no, entity, customer, doc_type, doc_date, due_date, open_amount, days_past_due, bucket)
+  cite as source='ar_document', ref=entity||'/'||doc_no
+- kpi(building, figures jsonb, refs jsonb): figures has the official KPI values per building (headcount,
+  callout_rate, fill_rate, overtime, revenue, labor_cost, gross_margin, unbilled coverage); refs has, per
+  figure, a list of {source, ref} to cite.
+- ar_bucket(bucket, open_amount)
+- shift_roster(building, date, shift, contracted, employee_name, role, status, clock_in, clock_out, code, why,
+  posting_id, refs jsonb): who was assigned, in, absent and covering per building, day and shift.
+- exception(source, record_ref, issue, action_taken, confidence)
+- source_record(source, ref, data jsonb): every input record as read.
+
+Use KPI figures from the kpi table rather than recomputing them. Keep answers short. Cite the specific
+records behind each figure (at most 15; for an aggregate, cite the kpi row's refs or the records summed)."""
+
+TOOL = {
+    "name": "run_sql",
+    "description": "Run one read-only SQL SELECT (or WITH ... SELECT) against the run's Postgres tables. "
+                   f"Returns at most {MAX_ROWS} rows as JSON.",
+    "input_schema": {
+        "type": "object",
+        "properties": {"query": {"type": "string", "description": "A single SELECT statement"}},
+        "required": ["query"],
+        "additionalProperties": False,
+    },
+}
+
+ANSWER_SCHEMA = {
+    "type": "object",
+    "properties": {
+        "answerable": {"type": "boolean"},
+        "answer": {"type": "string"},
+        "citations": {"type": "array", "items": {
+            "type": "object", "properties": {"source": {"type": "string"}, "ref": {"type": "string"}},
+            "required": ["source", "ref"], "additionalProperties": False}},
+    },
+    "required": ["answerable", "answer", "citations"],
+    "additionalProperties": False,
+}
+
+READ_ONLY = re.compile(r"^\s*(select|with)\b", re.I)
+
+
+def run_sql(url: str, query: str) -> str:
+    q = query.strip().rstrip(";")
+    if not READ_ONLY.match(q) or ";" in q:
+        return json.dumps({"error": "only a single SELECT statement is allowed"})
+    try:
+        with psycopg.connect(url) as c:
+            c.execute("SET TRANSACTION READ ONLY")
+            c.execute("SET LOCAL statement_timeout = '5s'")
+            cur = c.execute(q)
+            cols = [d.name for d in cur.description or []]
+            rows = cur.fetchmany(MAX_ROWS + 1)
+            c.rollback()
+    except psycopg.Error as e:
+        return json.dumps({"error": str(e).splitlines()[0]})
+    out = [dict(zip(cols, r)) for r in rows[:MAX_ROWS]]
+    return json.dumps({"rows": out, "truncated": len(rows) > MAX_ROWS},
+                      default=lambda o: float(o) if isinstance(o, Decimal) else str(o))
+
+
+def verify_citations(url: str, cites: list[Citation]) -> tuple[list[dict], list[dict]]:
+    if not cites:
+        return [], []
+    with psycopg.connect(url) as c:
+        found = set(c.execute(
+            "SELECT source, ref FROM source_record WHERE (source, ref) IN (SELECT * FROM unnest(%s::text[], %s::text[]))",
+            [[x.source for x in cites], [x.ref for x in cites]]).fetchall())
+    ok = [x.model_dump() for x in cites if (x.source, x.ref) in found]
+    bad = [x.model_dump() for x in cites if (x.source, x.ref) not in found]
+    return ok, bad
+
+
+def ask(s: Settings, question: str) -> dict:
+    if not s.anthropic_api_key:
+        return {"answerable": False, "answer": "The chatbot needs ANTHROPIC_API_KEY; no answer was generated.",
+                "citations": [], "rejected_citations": [], "queries": []}
+    client = anthropic.Anthropic(api_key=s.anthropic_api_key, max_retries=3)
+    messages = [{"role": "user", "content": question}]
+    queries = []
+    for _ in range(MAX_TURNS):
+        try:
+            resp = client.beta.messages.create(
+                model=s.model, max_tokens=16000, system=SYSTEM, tools=[TOOL], messages=messages,
+                betas=["server-side-fallback-2026-07-01"], fallbacks="default",
+                output_config={"effort": "medium", "format": {"type": "json_schema", "schema": ANSWER_SCHEMA}},
+            )
+        except anthropic.APIError as e:
+            return {"answerable": False, "answer": f"The model could not be reached ({e.__class__.__name__}).",
+                    "citations": [], "rejected_citations": [], "queries": queries}
+        if resp.stop_reason == "refusal":
+            return {"answerable": False, "answer": "The model declined this question.", "citations": [],
+                    "rejected_citations": [], "queries": queries}
+        messages.append({"role": "assistant", "content": resp.content})
+        if resp.stop_reason == "tool_use":
+            results = []
+            for block in resp.content:
+                if block.type == "tool_use":
+                    query = (block.input or {}).get("query", "")
+                    queries.append(query)
+                    results.append({"type": "tool_result", "tool_use_id": block.id, "content": run_sql(s.database_url, query)})
+            messages.append({"role": "user", "content": results})
+            continue
+        text = next((b.text for b in resp.content if b.type == "text"), "")
+        try:
+            ans = ChatAnswer.model_validate_json(text)
+        except ValidationError:
+            return {"answerable": False, "answer": "The model's answer could not be validated.", "citations": [],
+                    "rejected_citations": [], "queries": queries}
+        ok, bad = verify_citations(s.database_url, ans.citations)
+        answer = ans.answer
+        answerable = ans.answerable
+        if answerable and not ok:
+            answerable = False
+            answer = "No answer is shown because it could not be tied to any source record. " \
+                     f"(The model's draft was: {answer})"
+        return {"answerable": answerable, "answer": answer, "citations": ok, "rejected_citations": bad,
+                "queries": queries}
+    return {"answerable": False, "answer": "The question needed too many steps; try a narrower question.",
+            "citations": [], "rejected_citations": [], "queries": queries}

@@ -115,3 +115,23 @@ def test_two_outside_entries_for_one_absence_are_held_not_adopted(tmp_path):
     sub = run_once(fake, tmp_path, event("SKP"))
     assert sub.decision == "held_for_review" and "SKP, PER" in sub.reason
     assert sorted(s["submission_id"] for s in fake.live()) == ["SUB-X", "SUB-Y"]
+
+
+def test_a_run_that_could_not_read_a_message_does_not_void_its_earlier_submission(tmp_path):
+    fake = FakePayroll([])
+    run_once(fake, tmp_path, event("SKP", ref="7"))
+    w = writer(fake, tmp_path)
+    orphans = w.reconcile([])  # this run decided nothing (e.g. the model was unavailable)
+    assert [s["code"] for s in fake.live()] == ["SKP"]
+    assert orphans == [fake.live()[0]["submission_id"]]
+
+
+def test_reconcile_still_voids_a_duplicate_of_an_absence_decided_this_run(tmp_path):
+    fake = FakePayroll(["503-written", "ok"])
+    ev = event("SKP")
+    w = writer(fake, tmp_path)
+    sub = Submission(ev, event_key(ev), "written")
+    w.write(sub)
+    fake._new({"employee_id": 10023, "date": "2026-10-14", "code": "SKP", "hours": 8, "note": sub.key + " | late copy"})
+    w.reconcile([sub])
+    assert len(fake.live()) == 1 and fake.live()[0]["submission_id"] == sub.submission_id
