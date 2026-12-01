@@ -6,6 +6,7 @@ Skipped when the (confidential, git-ignored) sample data is not present.
 """
 
 import csv
+from datetime import datetime
 from decimal import Decimal
 from pathlib import Path
 
@@ -184,3 +185,44 @@ def test_a_caller_reporting_for_someone_else_does_not_become_the_absentee(result
     x = absent("Jose Hernandez", "SICK", "Meridian One", "DAY", [day("TODAY")])
     ev = interpret(msg, x, result.employees, result.buildings, PostingIndex([], {}, result.employees), 0.8)
     assert ev.employee.id == "E10013"
+
+
+def test_the_same_data_formatted_differently_gives_identical_results(tmp_path, result):
+    """Roster with other header case, Yes/No flags, 'Perm', shuffled rows; old-layout punches rewritten as ISO UTC."""
+    import csv
+    import random
+    import shutil
+    from zoneinfo import ZoneInfo
+
+    data = tmp_path / "data"
+    shutil.copytree(DATA, data)
+    path = data / "hr" / "hr_roster.csv"
+    rows = list(csv.reader(path.read_text(encoding="utf-8-sig").splitlines()))
+    header, body = rows[0], rows[1:]
+    random.Random(7).shuffle(body)
+    i = {h: n for n, h in enumerate(header)}
+    for r in body:
+        r[i["union_member"]] = {"Y": "Yes", "N": "No"}[r[i["union_member"]]]
+        r[i["clinic_day_used_2026"]] = {"Y": "TRUE", "N": "false"}[r[i["clinic_day_used_2026"]]]
+        r[i["employment_type"]] = {"PERMANENT": "Perm", "FLOATER": "Float", "TEMP": "Temporary"}[r[i["employment_type"]]]
+        r[i["hire_date"]] = "{1}/{2}/{0}".format(*r[i["hire_date"]].split("-"))
+    with path.open("w", newline="", encoding="utf-8") as f:
+        w = csv.writer(f)
+        w.writerow([h.upper() for h in header])
+        w.writerows(body)
+    ta = next((data / "time_attendance").glob("*10-01_to*.csv"))
+    tz, utc = ZoneInfo("America/New_York"), ZoneInfo("UTC")
+    lines = ta.read_text(encoding="utf-8").splitlines()
+    out = [lines[0]]
+    for row in csv.reader(lines[1:]):
+        local = datetime.strptime(row[4], "%m/%d/%Y %H:%M").replace(tzinfo=tz)
+        row[4] = local.astimezone(utc).strftime("%Y-%m-%dT%H:%M:%SZ")
+        out.append(",".join(f'"{c}"' if "," in c else c for c in row))
+    ta.write_text("\n".join(out) + "\n", encoding="utf-8")
+
+    s = Settings(data_dir=data, output_dir=tmp_path / "out", period="2026-10", payroll_mode="dry-run")
+    variant = process(s, ApiSnapshot.load(SNAP), FixtureReader(), FakePayroll([]))
+    assert {n: k.row() for n, k in variant.kpis.items()} == {n: k.row() for n, k in result.kpis.items()}
+    decide = lambda r: sorted((x.event.message.source, x.event.message.ref, str(x.event.date), x.event.coded.code if x.event.coded else None, x.decision) for x in r.submissions)
+    assert decide(variant) == decide(result)
+    assert [c.on_site for c in variant.coverage] == [c.on_site for c in result.coverage]
