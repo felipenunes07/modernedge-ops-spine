@@ -168,3 +168,15 @@ def test_a_posting_the_api_returns_twice_is_covered_and_billed_once(tmp_path):
 def test_posting_fields_written_differently_read_the_same(tmp_path, damage):
     res = run_with_snapshot(tmp_path, damage)
     assert (len(res.submissions), len(res.coverage)) == (52, 63)
+
+
+@needs_sample
+def test_payroll_codes_in_another_case_are_still_accepted(tmp_path):
+    res = run_with_snapshot(tmp_path, lambda j: [c.__setitem__("code", c["code"].lower()) for c in j["payroll_codes"]])
+    assert "not accepted by payroll" not in issues(res)
+
+
+@needs_sample
+def test_a_dispatch_site_time_zone_that_is_not_a_zone_name_is_reported_and_the_run_finishes(tmp_path):
+    res = run_with_snapshot(tmp_path, lambda j: [s.__setitem__("timezone", "Eastern") for s in j["dispatch_sites"]])
+    assert "Eastern" in issues(res) and len(res.submissions) == 52

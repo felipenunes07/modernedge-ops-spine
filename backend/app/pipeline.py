@@ -218,7 +218,7 @@ def process(s: Settings, snap: ApiSnapshot, reader, payroll, store=None) -> RunR
     # ---------------------------------------------------------------- API data
     for err in snap.errors:
         xlog.add("finance/reports", err.split(":")[0], f"report not available: {err}", "continued without it", 0.5)
-    payroll_codes = {c["code"] for c in snap.payroll_codes}
+    payroll_codes = {str(c["code"]).strip().upper() for c in snap.payroll_codes}
     snap.postings = normalize_postings(snap.postings, xlog)
     invoice_lines, later_lines, ar_docs, gl_lines = [], [], [], []
     for ent in [e["entity_code"] for e in snap.entities]:

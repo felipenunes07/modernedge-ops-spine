@@ -165,8 +165,8 @@ def _decide(absence_id: int, a: dict, body: ReviewDecision):
     if body.code != a["code"] and not body.note.strip():
         raise HTTPException(422, f"the rules propose {a['code']}; a different code needs a note saying why")
     payroll = PayrollClient(settings)
-    valid = {c["code"] for c in payroll.codes()}
-    if body.code not in valid:
+    valid = {str(c["code"]).strip().upper() for c in payroll.codes()}
+    if body.code.upper() not in valid:
         raise HTTPException(422, f"payroll does not accept code {body.code}")
     ev = SimpleNamespace(
         employee=SimpleNamespace(payroll_id=a["payroll_id"]), date=a["date"],

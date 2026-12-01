@@ -6,6 +6,7 @@ conflicts end up in the exceptions list instead of being silently resolved.
 """
 
 import re
+from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 from collections import Counter, defaultdict
 from dataclasses import dataclass, field
 from datetime import date, datetime, timedelta
@@ -179,7 +180,13 @@ def resolve_buildings(terms: list[BuildingTerms], roster: list[RosterRow], budge
         b, conf = match_building(s["name"], names)
         if b:
             buildings[b].dispatch_site_ids.add(s["site_id"])
-            buildings[b].timezone = s.get("timezone") or buildings[b].timezone
+            zone = s.get("timezone") or buildings[b].timezone
+            try:
+                ZoneInfo(zone)
+                buildings[b].timezone = zone
+            except (ValueError, ZoneInfoNotFoundError):
+                log.add("dispatch/sites", s["site_id"], f"time zone {zone!r} is not a zone name",
+                        f"kept {buildings[b].timezone}", 0.5)
             if not s.get("active", True):
                 log.add("dispatch/sites", s["site_id"], f"inactive duplicate site '{s['name']}' for {b}",
                         "postings at it still count for the building", 0.9)
