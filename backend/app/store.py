@@ -216,6 +216,15 @@ class Store:
         cur.executemany("INSERT INTO tie (data) VALUES (%s)", [(Jsonb(_j(t.row())),) for t in r.ties])
 
 
+def link_rate_inputs(refs):
+    """Percentage measures use the same source records as their underlying operands."""
+    if "gross_margin" in refs:
+        refs["gross_margin_pct"] = refs["gross_margin"]
+    if "callout_shifts" in refs and "scheduled_shifts" in refs:
+        refs["callout_rate"] = refs["callout_shifts"] + refs["scheduled_shifts"]
+    return refs
+
+
 def kpi_refs(k) -> dict:
     """Every KPI figure -> the (source, ref) records it was computed from."""
     def as_refs(items, source=None):
@@ -228,14 +237,13 @@ def kpi_refs(k) -> dict:
                 out.append({"source": s, "ref": ref})
         return out
     refs = k.refs
-    return {
+    return link_rate_inputs({
         "contracted_headcount": [{"source": "contract", "ref": k.building}],
         "active_headcount": as_refs(refs.get("active_headcount", []), "employee"),
         "headcount_variance": [{"source": "contract", "ref": k.building}]
         + as_refs(refs.get("active_headcount", []), "employee"),
         "scheduled_shifts": as_refs(refs.get("scheduled_shifts", []), "employee"),
         "callout_shifts": as_refs(refs.get("callout_shifts", [])),
-        "callout_rate": as_refs(refs.get("callout_shifts", [])),
         "fill_rate": as_refs(refs.get("fill_rate", []), "dispatch_posting"),
         "overtime_hours": as_refs(refs.get("overtime_hours", []), "dispatch_posting"),
         "overtime_dollars": as_refs(refs.get("overtime_hours", []), "dispatch_posting"),
@@ -244,7 +252,7 @@ def kpi_refs(k) -> dict:
         "gross_margin": as_refs(refs.get("revenue", []), "invoice_line") + as_refs(refs.get("labor_cost", []), "gl_line"),
         "unbilled_coverage_count": as_refs(refs.get("unbilled_coverage", []), "dispatch_posting"),
         "unbilled_coverage_dollars": as_refs(refs.get("unbilled_coverage", []), "dispatch_posting"),
-    }
+    })
 
 
 def unique_keys(records):

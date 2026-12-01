@@ -22,7 +22,7 @@ from .absence_rules import elapsed
 from .clients import PayrollClient
 from .config import Settings
 from .payroll_writer import Audit, PayrollWriter, Submission, absence_key
-from .store import Store
+from .store import Store, link_rate_inputs
 from .scheduled_shifts import scheduled_shift_evidence
 from .wage_variance import explain_wage_checks
 
@@ -72,6 +72,7 @@ def kpis():
     """)
     for row in rows:
         # The stored fill-rate refs are precisely the postings counted by compute_kpis.
+        link_rate_inputs(row["refs"])
         postings = row["refs"]["fill_rate"]
         filled_ids = set(row.pop("filled_ids") or [])
         filled = [posting for posting in postings if posting["ref"] in filled_ids]

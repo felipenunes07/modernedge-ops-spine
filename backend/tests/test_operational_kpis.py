@@ -33,7 +33,8 @@ def test_kpis_keep_counted_dispatch_refs_and_weighted_operands(scratch_db_url, m
             cur.executemany("INSERT INTO coverage(posting_id, building, status) VALUES (%s,%s,%s)", shifts)
             for building, rate, refs in scopes:
                 figures = {"callout_shifts": 2, "scheduled_shifts": 10, "callout_rate": "0.2000", "fill_rate": rate}
-                sources = {"callout_shifts": [message, message], "scheduled_shifts": [employee], "fill_rate": refs}
+                sources = {"callout_shifts": [message, message], "scheduled_shifts": [employee], "fill_rate": refs,
+                           "gross_margin": [{"source": "gl_line", "ref": "ledger-row"}]}
                 cur.execute("INSERT INTO kpi VALUES (%s,%s,%s)", (building, Jsonb(figures), Jsonb(sources)))
     try:
         result = {r["building"]: r for r in api.kpis()["buildings"] if r["building"] in buildings}
@@ -43,6 +44,8 @@ def test_kpis_keep_counted_dispatch_refs_and_weighted_operands(scratch_db_url, m
             row = result[building]
             assert row["figures"]["fill_rate"] == rate
             assert row["refs"]["fill_rate"] == included
+            assert row["refs"]["callout_rate"] == [message, message, employee]
+            assert row["refs"]["gross_margin_pct"] == row["refs"]["gross_margin"]
             assert row["refs"]["filled_postings"] == included[:1]
             assert row["figures"]["callout_shifts"] == 2 and row["refs"]["callout_shifts"] == [message, message]
             assert row["figures"]["scheduled_shifts"] == 10 and row["refs"]["scheduled_shifts"] == [employee]
