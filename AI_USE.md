@@ -20,4 +20,4 @@ The application also uses Claude at runtime. It reads attendance messages, scann
 
 ## Walkthrough
 
-I used Fish Audio to generate the English narration from a clone of my own voice. Codex helped edit the audio and add captions in English and Brazilian Portuguese. The chat segment is labelled as an earlier verified interaction. During recording, the new request did not display a citation within the recording window.
+I used Fish Audio to generate the English narration from a clone of my own voice. Codex helped edit the audio and add English captions to the walkthrough. The chat segment is labelled as an earlier verified interaction. During recording, the new request did not display a citation within the recording window.
