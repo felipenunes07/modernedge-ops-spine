@@ -55,6 +55,27 @@ These hold for any dataset with this structure. Each names the conflict or ambig
 - **Call-outs known only to dispatch** are listed in exceptions and the review queue, not in `payroll_submissions.csv`, whose `source` the README limits to the reception log and the chat.
 - **"Live" building view** means the view as of the latest run, which reads every source fresh. Re-running from the interface is not offered because a run writes to payroll; running `docker compose up` again refreshes it and converges without duplicate writes.
 
+### Time and dates (edge cases)
+- **Which day a message means.** "Today", "tonight" and "tomorrow" are the speaker's words: the caller's for a call or voicemail (from the voicemail stamp), the manager's in the chat (from the message time). A weekday named on that same weekday is today, and is held unless a dispatch posting confirms it; "I missed Monday" is the past Monday; "yesterday" exists. A contact time stated in the chat can carry its own day ("texted me yesterday at 06:30").
+- **Voicemail stamps.** A stamp later than the transcription is impossible and is treated like a missing stamp. A stamp without a year is the latest such moment before the transcription (a few minutes of phone-clock skew are not a year). A missing stamp is bounded by the last time reception closed (17:30 the previous working day); the absence is held when that window changes the day or the code.
+- **The shift.** The roster's shift decides the start time. When the message names the other shift, the absence is held: notice depends on which shift was missed.
+- **Time zones.** Punches exported with a UTC offset are read on the wall clock of the building they were made at (its dispatch time zone); punches exported as local time are already on it. Daylight saving cannot move a 4-hour notice window, because shifts run Monday to Friday and clocks change at 02:00 on Sunday.
+- **Wage rates by date.** The CBA says a rate takes effect on the first day of the first full payroll week on or after the date shown; payroll weeks run Monday to Sunday, as the GL's weeks do. Each shift is costed at the rate in force on its date.
+- **Period.** PERIOD may be set in any common spelling; otherwise it is the month most punches fall in (a tie goes to the later month), then the call log's month.
+
+### Balances and holds
+- **A held absence never consumes a balance, and never lets a later one consume it first.** When an earlier sick or clinic absence of the same employee is held, a later one whose code depends on the balance is held too, so approving the earlier one can never pay more days than the balance.
+- **A code payroll does not accept** is held at coding time, before it could consume anything.
+- **Floaters and temps** have no roster schedule; their absence is held unless dispatch shows them assigned that day or a call-out posting for them.
+
+### Payroll submissions
+- **The key in the note is a 15-character hash** of source, ref, date and employee. The payroll service keeps only the first 40 characters of a note (observed), and two chat messages can share a timestamp; a longer key was cut and two absences could share one.
+- **Review decisions** are keyed by source, ref, date and employee for the same reason. A rejected absence is not counted as a call-out.
+
+### Documents worded differently
+- **Contracts.** The parser reads the template; a Schedule B it cannot read is read by the model, and every row the model supplies is listed in exceptions to verify against the PDF. Every amendment is read by both: the parser's post changes win, the model's pricing changes are applied by effective date, and anything else is listed for a person. Amendments apply in effective-date order.
+- **ERP reports.** Headers are matched by name ignoring case, spaces, quotes and a byte-order mark; service periods are normalised to YYYY-MM and an unrecognised one is flagged; GL rows that look like data but cannot be read are listed; subtotal rows are not counted. Debit memos are owed by a due date like invoices; a payment printed positive is still cash received.
+
 ### Coverage, billing and finance
 - **Assignment.** The covering worker is the last `ASSIGNED` not followed by `UNASSIGNED`. A `FILLED` posting with nobody assigned is flagged.
 - **Base rate of the covering employee** is their own classification's rate: CBA 2026 for bargaining unit, the rate card for non-union and temps. Why: the KPI definitions say base rate and burden belong to the covering employee, and the client's own coverage invoices reproduce to the cent with that rule. The CBA says floaters are paid at the covered post's class with a Cleaner floor; that conflicts with the KPI definition, which governs these figures.
