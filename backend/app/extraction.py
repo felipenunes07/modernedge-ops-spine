@@ -102,8 +102,9 @@ CALLOUT_SYSTEM = """You read attendance messages for a building-services company
 reception call log (typed by reception, sometimes transcribed voicemails, often in Spanish, Albanian or
 Serbian) or from the area managers' group chat (a manager relaying what a worker told them).
 Extract only what the message says. Do not compute dates: describe each missed day as TODAY, TOMORROW,
-a WEEKDAY or an explicit DATE, using the words of the message ('tonight' and 'today' are TODAY,
-'mañana', 'nesër', 'sutra' are TOMORROW, 'sot', 'sonte', 'hoy', 'esta noche' are TODAY).
+YESTERDAY, a WEEKDAY or an explicit DATE, using the words of the message ('tonight' and 'today' are TODAY,
+'mañana', 'nesër', 'sutra' are TOMORROW, 'sot', 'sonte', 'hoy', 'esta noche' are TODAY,
+'yesterday', 'last night', 'ayer', 'anoche', 'dje', 'mbrëmë', 'juče', 'sinoć' are YESTERDAY).
 A worker sick themselves is SICK; a sick child or family member is FAMILY_EMERGENCY.
 If the message is not an absence report (running late, a question, building chatter), say so."""
 
