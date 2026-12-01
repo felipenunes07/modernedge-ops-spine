@@ -71,3 +71,37 @@ def test_dry_run_writes_nothing(tmp_path):
     fake = FakePayroll([])
     sub = run_once(fake, tmp_path, event(), dry=True)
     assert not fake.subs and sub.submission_id == "DRY-RUN"
+
+
+def test_an_existing_entry_by_someone_else_is_adopted_not_duplicated(tmp_path):
+    fake = FakePayroll([])
+    fake.subs["SUB-X"] = {"submission_id": "SUB-X", "employee_id": 10023, "date": "2026-10-14", "code": "SKP",
+                          "hours": 8, "note": "entered by payroll clerk", "status": "POSTED"}
+    sub = run_once(fake, tmp_path, event("SKP"))
+    assert [s["submission_id"] for s in fake.live()] == ["SUB-X"]
+    assert sub.submission_id == "SUB-X" and sub.decision == "written"
+
+
+def test_a_conflicting_entry_by_someone_else_is_held_not_overwritten(tmp_path):
+    fake = FakePayroll([])
+    fake.subs["SUB-X"] = {"submission_id": "SUB-X", "employee_id": 10023, "date": "2026-10-14", "code": "PER",
+                          "hours": 8, "note": "entered by payroll clerk", "status": "POSTED"}
+    sub = run_once(fake, tmp_path, event("SKP"))
+    assert [s["code"] for s in fake.live()] == ["PER"]
+    assert sub.decision == "held_for_review" and "PER" in sub.reason
+
+
+def test_a_failed_void_blocks_the_replacement_write(tmp_path):
+    fake = FakePayroll([])
+    run_once(fake, tmp_path, event("SKP"))
+    fake.void_fails = True
+    sub = run_once(fake, tmp_path, event("LTN"))
+    assert [s["code"] for s in fake.live()] == ["SKP"]
+    assert sub.decision == "held_for_review"
+
+
+def test_payroll_down_during_lookup_holds_instead_of_crashing(tmp_path):
+    fake = FakePayroll(["503-lost"])
+    fake.lookup_fails_after_first = True
+    sub = run_once(fake, tmp_path, event())
+    assert sub.decision == "held_for_review" and "unavailable" in sub.reason

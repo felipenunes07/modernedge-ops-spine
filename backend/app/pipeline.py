@@ -241,8 +241,18 @@ def process(s: Settings, snap: ApiSnapshot, reader, payroll, store=None) -> RunR
         writer.write(sub)
         subs.append(sub)
     if not writer.dry_run:
-        writer.reconcile(subs)
+        if not writer.reconcile(subs):
+            xlog.add("payroll", "reconciliation", "payroll could not be read after writing",
+                     "duplicate check not done this run; rerun to converge", 0.0)
         writer.settle(subs)
+    for sub in subs:
+        ev = sub.event
+        if sub.decision == "held_for_review" and ev.coded and ev.coded.code and not ev.held:
+            xlog.add(ev.message.source, ev.message.ref, f"held at payroll write: {sub.reason}",
+                     f"proposed code {ev.coded.code} not written", ev.confidence)
+        elif sub.final_status == "REJECTED":
+            xlog.add("payroll", sub.submission_id, f"{ev.message.source} {ev.message.ref}: {sub.reason}",
+                     "rejected by payroll; needs a person", 0.0)
 
     # ---------------------------------------------------------------- coverage and finance
     cov = build_coverage(snap.postings, site_building, buildings, workers, emps, wages, (start, end), xlog)

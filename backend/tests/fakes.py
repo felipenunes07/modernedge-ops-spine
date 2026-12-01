@@ -20,6 +20,9 @@ class FakePayroll:
         self.subs = {}
         self.ids = (f"SUB-{i}" for i in itertools.count(1))
         self.http = SimpleNamespace(delete=self.delete)
+        self.void_fails = False
+        self.lookup_fails_after_first = False
+        self.lookups = 0
 
     def _new(self, body):
         sid = next(self.ids)
@@ -38,11 +41,17 @@ class FakePayroll:
         return FakeResponse(422, {"detail": {"error": "INVALID_DATE"}})
 
     def absences(self, **f):
+        self.lookups += 1
+        if self.lookup_fails_after_first and self.lookups > 1:
+            from app.clients import ApiError
+            raise ApiError(503, "unavailable")
         return [s for s in self.subs.values()
                 if all(str(s.get(k)) == str(v) for k, v in f.items())]
 
     def delete(self, path):
         sid = path.rsplit("/", 1)[-1]
+        if self.void_fails:
+            return FakeResponse(503, {"error": "unavailable"})
         self.subs[sid]["status"] = "VOIDED"
         return FakeResponse(200, self.subs[sid])
 

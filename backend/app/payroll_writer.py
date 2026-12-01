@@ -20,7 +20,7 @@ from pathlib import Path
 
 import httpx
 
-from .clients import PayrollClient
+from .clients import ApiError, PayrollClient
 from .callouts import AbsenceEvent
 
 log = logging.getLogger(__name__)
@@ -64,34 +64,65 @@ class PayrollWriter:
         self.dry_run = dry_run
         self.settle_timeout = settle_timeout
 
-    def _ours(self, employee_id: int, d: str) -> list[dict]:
-        return [s for s in self.c.absences(employee_id=employee_id, date=d) if (s.get("note") or "").startswith(KEY_PREFIX)]
+    def _live(self, employee_id: int, d: str) -> list[dict]:
+        return [s for s in self.c.absences(employee_id=employee_id, date=d) if s["status"] in LIVE]
 
-    def _void(self, s: dict, why: str) -> None:
+    def _void(self, s: dict, why: str) -> bool:
+        """True when payroll confirms the submission no longer counts."""
         self.audit.write("void", submission_id=s["submission_id"], employee_id=s["employee_id"], date=s["date"],
                          code=s["code"], reason=why, dry_run=self.dry_run)
-        if not self.dry_run:
-            r = self.c.http.delete(f"/v1/absences/{s['submission_id']}")
-            for _ in range(6):
+        if self.dry_run:
+            return True
+        r = None
+        for _ in range(6):
+            try:
+                r = self.c.http.delete(f"/v1/absences/{s['submission_id']}")
                 if r.status_code < 400 or r.status_code == 404:
                     break
-                time.sleep(1.5)
-                r = self.c.http.delete(f"/v1/absences/{s['submission_id']}")
-            self.audit.write("void_result", submission_id=s["submission_id"], status=r.status_code, body=r.text[:300])
+            except httpx.TransportError:
+                pass
+            time.sleep(1.5)
+        self.audit.write("void_result", submission_id=s["submission_id"],
+                         status=r.status_code if r is not None else 0, body=r.text[:300] if r is not None else "")
+        return r is not None and (r.status_code < 400 or r.status_code == 404)
+
+    def _hold(self, sub: Submission, reason: str) -> None:
+        sub.decision, sub.reason, sub.submission_id = "held_for_review", reason, ""
+        self.audit.write("held", key=sub.key, reason=reason)
 
     def write(self, sub: Submission) -> None:
+        try:
+            self._write(sub)
+        except (ApiError, httpx.HTTPError) as e:  # payroll down while we look: never guess, hold
+            self._hold(sub, f"payroll unavailable while checking for an existing submission: {e}")
+
+    def _write(self, sub: Submission) -> None:
         ev = sub.event
         emp_id, d = ev.employee.payroll_id, ev.date.isoformat()
         code = ev.coded.code
         body = {"employee_id": emp_id, "date": d, "code": code, "hours": 8,
                 "note": f"{sub.key} | received {ev.received_at:%m/%d %H:%M} | {ev.coded.rule}"}
 
-        # already there from an earlier run?
-        existing = [s for s in self._ours(emp_id, d) if s["status"] in LIVE]
-        same = [s for s in existing if s["code"] == code]
-        for s in existing:
-            if s["code"] != code:
-                self._void(s, f"superseded: code is now {code}")
+        existing = self._live(emp_id, d)
+        ours = [s for s in existing if (s.get("note") or "").startswith(KEY_PREFIX)]
+        theirs = [s for s in existing if s not in ours]
+        if theirs:
+            # payroll already holds this absence from outside this system: adopt it, or leave it to a person
+            match = [s for s in theirs if s["code"] == code]
+            if not match:
+                self._hold(sub, f"payroll already holds {', '.join(s['code'] for s in theirs)} for this employee and "
+                                f"date, entered outside this system; computed code is {code}")
+                return
+            sub.submission_id = match[0]["submission_id"]
+            self.audit.write("adopted_existing", key=sub.key, submission_id=sub.submission_id, code=code)
+            for s in ours:
+                self._void(s, "payroll already holds this absence")
+            return
+        for s in [s for s in ours if s["code"] != code]:
+            if not self._void(s, f"superseded: code is now {code}"):
+                self._hold(sub, f"could not void superseded submission {s['submission_id']} ({s['code']})")
+                return
+        same = [s for s in ours if s["code"] == code]
         if same:
             sub.submission_id = same[0]["submission_id"]
             for extra in same[1:]:
@@ -115,23 +146,29 @@ class PayrollWriter:
             if status == 202:
                 sub.submission_id = r.json()["submission_id"]
                 return
-            if status == 422:
-                sub.decision, sub.reason = "held_for_review", f"payroll rejected the request: {text[:200]}"
-                return
             if status not in (0, 429) and status < 500:
-                sub.decision, sub.reason = "held_for_review", f"payroll returned HTTP {status}: {text[:200]}"
+                self._hold(sub, f"payroll refused the request (HTTP {status}): {text[:200]}")
                 return
             # the write may have happened anyway: look before posting again
             time.sleep(min(1.5 * attempt, 6))
-            found = [s for s in self._ours(emp_id, d) if s["status"] in LIVE and s["code"] == code]
+            found = [s for s in self._live(emp_id, d) if s["code"] == code]
             if found:
                 sub.submission_id = found[0]["submission_id"]
                 self.audit.write("recovered_after_error", key=sub.key, submission_id=sub.submission_id)
                 return
-        sub.decision, sub.reason = "held_for_review", "payroll unavailable after 8 attempts"
+        self._hold(sub, "payroll unavailable after 8 attempts")
 
-    def reconcile(self, subs: list[Submission]) -> None:
-        """Exactly one live submission per written absence; void every other submission of ours."""
+    def reconcile(self, subs: list[Submission]) -> bool:
+        """Exactly one live submission per written absence; void every other submission of ours.
+        False when payroll could not be read, so the run can say the check did not happen."""
+        try:
+            self._reconcile(subs)
+            return True
+        except (ApiError, httpx.HTTPError) as e:
+            self.audit.write("reconcile_failed", error=str(e))
+            return False
+
+    def _reconcile(self, subs: list[Submission]) -> None:
         wanted = {s.submission_id for s in subs if s.decision == "written" and s.submission_id}
         by_key = {s.key: s for s in subs if s.decision == "written"}
         for s in self.c.absences():
