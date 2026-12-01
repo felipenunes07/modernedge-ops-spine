@@ -10,7 +10,7 @@ from zoneinfo import ZoneInfo
 
 import openpyxl
 
-from .timeparse import clean, parse_date as _parse_date, parse_stamp, parse_time_of_day
+from .timeparse import clean, day_first, parse_date as _parse_date, parse_date_in_order, parse_stamp, parse_time_of_day
 
 LOCAL_TZ = ZoneInfo("America/New_York")
 
@@ -295,12 +295,14 @@ def read_chat_with_issues(data_dir: Path) -> tuple[list[ChatMessage], list[tuple
     path = next((data_dir / "callouts").glob("*.txt"))
     out: list[ChatMessage] = []
     issues: list[tuple[int, str]] = []
-    for n, raw in enumerate(path.read_text(encoding="utf-8-sig").splitlines(), start=1):
-        line = raw.replace("\u200e", "").replace("\u200f", "").strip()
+    lines = [raw.replace("\u200e", "").replace("\u200f", "").strip()
+             for raw in path.read_text(encoding="utf-8-sig").splitlines()]
+    dayfirst = day_first(m["d"] for line in lines if (m := CHAT_LINE.match(line)))
+    for n, line in enumerate(lines, start=1):
         m = CHAT_LINE.match(line)
         if m:
             try:
-                at = datetime.combine(_parse_date(m["d"]), parse_time_of_day(m["t"]))
+                at = datetime.combine(parse_date_in_order(m["d"], dayfirst), parse_time_of_day(m["t"]))
             except ValueError:
                 m = None
         if not m:

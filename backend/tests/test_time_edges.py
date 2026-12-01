@@ -311,3 +311,26 @@ def test_yearless_stamps_across_new_year_and_leap_day(text, read_at, expected):
 ])
 def test_day_references_across_year_end_and_leap_day(kind, weekday, base, expected):
     assert resolve_days([ref(kind, weekday)], base)[0] == expected
+
+
+def _chat(tmp_path, body):
+    (tmp_path / "callouts").mkdir()
+    (tmp_path / "callouts" / "chat.txt").write_text(body, encoding="utf-8")
+    from app.sources import read_chat_with_issues
+    return read_chat_with_issues(tmp_path)
+
+
+def test_a_day_first_chat_export_is_read_day_first_throughout(tmp_path):
+    msgs, issues = _chat(tmp_path, "[13/10/26, 21:15] Carmen Ortiz: Jelena out tonight\n"
+                                   "[05/10/26, 21:16] Carmen Ortiz: Andre out tonight\n")
+    assert [m.at.date() for m in msgs] == [date(2026, 10, 13), date(2026, 10, 5)] and issues == []
+
+
+def test_a_month_first_chat_export_stays_month_first(tmp_path):
+    msgs, _ = _chat(tmp_path, "[10/13/26, 9:15 PM] Carmen Ortiz: a\n[10/05/26, 9:16 PM] Carmen Ortiz: b\n")
+    assert [m.at.date() for m in msgs] == [date(2026, 10, 13), date(2026, 10, 5)]
+
+
+def test_a_chat_export_whose_date_order_cannot_be_told_is_read_month_first(tmp_path):
+    msgs, issues = _chat(tmp_path, "[10/05/26, 9:15 PM] Carmen Ortiz: a\n[10/06/26, 9:16 PM] Carmen Ortiz: b\n")
+    assert [m.at.date() for m in msgs] == [date(2026, 10, 5), date(2026, 10, 6)]

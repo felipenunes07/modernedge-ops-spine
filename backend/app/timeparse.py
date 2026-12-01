@@ -37,6 +37,24 @@ def parse_time_of_day(value) -> time:
     raise ValueError(f"unrecognised time {value!r}")
 
 
+_NUMERIC_DATE = re.compile(r"^(\d{1,2})([/.-])(\d{1,2})\2(\d{2,4})$")
+
+
+def day_first(texts) -> bool:
+    """Whether a file writes numeric dates day first: decided once for the whole file, because '05/10/26' alone
+    cannot tell. A first number above 12 means day first; otherwise month first (the US export default). A file
+    that shows both (a hand-merged export) is read line by line instead, where only unambiguous dates are sure."""
+    pairs = [(int(m[1]), int(m[3])) for t in texts if (m := _NUMERIC_DATE.match(clean(t)))]
+    return any(a > 12 for a, _ in pairs) and not any(b > 12 for _, b in pairs)
+
+
+def parse_date_in_order(value, dayfirst: bool) -> date | None:
+    m = _NUMERIC_DATE.match(clean(value)) if isinstance(value, str) else None
+    if dayfirst and m:
+        value = f"{m[3]}{m[2]}{m[1]}{m[2]}{m[4]}"
+    return parse_date(value)
+
+
 def parse_date(value) -> date | None:
     if value is None or (isinstance(value, str) and not value.strip()):
         return None
