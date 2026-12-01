@@ -1,0 +1,209 @@
+"""Read client agreements, amendments and the wage schedule from their PDFs.
+
+These are text PDFs produced from one template, so parsing is deterministic regex over the
+extracted text. Anything the parser cannot read becomes an exception instead of a guess.
+"""
+
+import re
+from dataclasses import dataclass, field
+from datetime import date, datetime
+from decimal import Decimal
+from pathlib import Path
+
+from pypdf import PdfReader
+
+from .exceptions import ExceptionLog
+
+
+def pdf_text(path: Path) -> str:
+    return "\n".join((p.extract_text() or "") for p in PdfReader(str(path)).pages)
+
+
+def _flat(text: str) -> str:
+    return re.sub(r"\s+", " ", text)
+
+
+def _long_date(text: str) -> date:
+    return datetime.strptime(text.strip(), "%B %d, %Y").date()
+
+
+@dataclass
+class PostChange:
+    effective: date
+    shift: str  # DAY or NIGHT
+    old: int
+    new: int
+    source: str
+
+
+@dataclass
+class BuildingTerms:
+    name: str
+    client: str
+    contractor: str
+    day_posts: int
+    night_posts: int
+    pricing: str  # FIXED or COST_PLUS
+    fixed_fee: Decimal | None
+    markup: Decimal | None
+    coverage_billable: bool
+    backup_template: str | None  # "A", "B" or None when coverage is not billable
+    source: str
+    changes: list[PostChange] = field(default_factory=list)
+
+    def posts_on(self, on: date) -> tuple[int, int]:
+        day, night = self.day_posts, self.night_posts
+        for c in sorted(self.changes, key=lambda c: c.effective):
+            if c.effective <= on:
+                if c.shift == "DAY":
+                    day = c.new
+                else:
+                    night = c.new
+        return day, night
+
+
+ROW = re.compile(
+    r"(?P<name>[A-Z][A-Za-z0-9.'& -]*?) (?P<day>\d+) (?P<night>\d+) "
+    r"(?P<pricing>Fixed monthly fee of \$(?P<fee>[\d,]+\.\d{2})|Cost plus (?P<markup>\d+(?:\.\d+)?)% on .*?\))"
+    r" (?P<coverage>Included in the fixed fee\. Not separately billable\.|Billable at .*?Exhibit C\.)"
+)
+
+
+def backup_template(exhibit_c: str) -> str | None:
+    t = _flat(exhibit_c).lower()
+    if not t:
+        return None
+    if re.search(r"(not require|shall not include|without).{0,60}names", t):
+        return "B"
+    if "full name" in t or "name of the replacement" in t:
+        return "A"
+    return None
+
+
+def parse_agreement(path: Path, text: str, log: ExceptionLog) -> list[BuildingTerms]:
+    flat = _flat(text)
+    client = re.search(r'by and between (.+?) \("Client"\)', flat)
+    contractor = re.search(r'\("Client"\) and (.+?) \("Contractor"\)', flat)
+    sched = re.search(r"SCHEDULE B.*?Coverage labor (.*?) Posts are staffed", flat)
+    exhibit = re.search(r"EXHIBIT C: COVERAGE BACKUP DOCUMENTATION (.*)", flat)
+    if not (client and sched):
+        log.add(path.name, path.name, "could not read client or Schedule B from agreement", "agreement skipped", 0.0)
+        return []
+    template = backup_template(exhibit.group(1)) if exhibit else None
+    out = []
+    for m in ROW.finditer(sched.group(1)):
+        billable = m["coverage"].startswith("Billable")
+        if billable and template is None:
+            log.add(path.name, m["name"], "coverage is billable but Exhibit C template could not be determined",
+                    "no backup notes generated for this building", 0.5)
+        out.append(BuildingTerms(
+            name=m["name"].strip(),
+            client=client.group(1).strip(),
+            contractor=contractor.group(1).strip() if contractor else "",
+            day_posts=int(m["day"]),
+            night_posts=int(m["night"]),
+            pricing="FIXED" if m["fee"] else "COST_PLUS",
+            fixed_fee=Decimal(m["fee"].replace(",", "")) if m["fee"] else None,
+            markup=Decimal(m["markup"]) / 100 if m["markup"] else None,
+            coverage_billable=billable,
+            backup_template=template if billable else None,
+            source=path.name,
+        ))
+    if not out:
+        log.add(path.name, path.name, "Schedule B has no readable building rows", "agreement skipped", 0.0)
+    return out
+
+
+POST_CHANGE = re.compile(
+    r"Effective (?P<eff>[A-Z][a-z]+ \d{1,2}, \d{4}), the number of (?P<shift>day|night) posts at "
+    r"(?P<building>.+?) stated in Schedule B is (?:increased|decreased|reduced|changed) "
+    r"from (?P<old>\d+) to (?P<new>\d+)"
+)
+
+
+def parse_amendment(path: Path, text: str, terms: list[BuildingTerms], log: ExceptionLog) -> None:
+    flat = _flat(text)
+    found = False
+    for m in POST_CHANGE.finditer(flat):
+        found = True
+        target = [t for t in terms if t.name.lower() == m["building"].strip().lower()]
+        if not target:
+            log.add(path.name, m["building"], "amendment names a building not in any Schedule B",
+                    "amendment clause ignored", 0.3)
+            continue
+        t = target[0]
+        current = t.posts_on(_long_date(m["eff"]))[0 if m["shift"] == "day" else 1]
+        if current != int(m["old"]):
+            log.add(path.name, t.name,
+                    f"amendment says {m['shift']} posts change from {m['old']}, agreement has {current}",
+                    "applied the amendment's new figure", 0.7)
+        t.changes.append(PostChange(_long_date(m["eff"]), m["shift"].upper(), int(m["old"]), int(m["new"]), path.name))
+    # other clause kinds (pricing changes) are flagged so a person reads them
+    if re.search(r"(markup|monthly fee|pricing basis).{0,80}(increased|decreased|changed to|amended to)", flat, re.I):
+        log.add(path.name, path.name, "amendment may change pricing; parser does not apply pricing changes",
+                "pricing left as in the agreement; review the amendment", 0.4)
+    if not found:
+        log.add(path.name, path.name, "amendment has no post-count change the parser recognises",
+                "no change applied; review the amendment", 0.5)
+
+
+@dataclass
+class WageSchedule:
+    union_rates: dict[str, Decimal]  # job class -> 2026 hourly rate (CBA Appendix A)
+    nonunion_rates: dict[str, Decimal]  # job class -> rate card
+    union_burden: Decimal
+    nonunion_burden: Decimal
+    floater_min_class: str = "Cleaner"
+    source: str = ""
+
+    def base_rate(self, job_class: str, union: bool, employment_type: str) -> Decimal:
+        if union and employment_type != "TEMP":
+            return self.union_rates[job_class]
+        return self.nonunion_rates[job_class]
+
+    def burden(self, union: bool, employment_type: str) -> Decimal:
+        return self.union_burden if union and employment_type != "TEMP" else self.nonunion_burden
+
+
+def parse_wage_schedule(path: Path, text: str, year: int) -> WageSchedule:
+    flat = _flat(text)
+    header = re.search(r"Classification((?: Effective \d{2}/\d{2}/\d{4})+)", flat)
+    years = [int(y) for y in re.findall(r"\d{2}/\d{2}/(\d{4})", header.group(1))]
+    col = years.index(year)
+    union_rates = {}
+    for m in re.finditer(r"(Cleaner|Porter|Handyperson|Supervisor)((?: \$[\d.]+){%d})" % len(years), flat):
+        if m.group(1) in union_rates:
+            continue
+        union_rates[m.group(1)] = Decimal(re.findall(r"\$([\d.]+)", m.group(2))[col])
+    card = flat[flat.find("RATE CARD"):]
+    nonunion_rates = {m.group(1): Decimal(m.group(2))
+                      for m in re.finditer(r"(Cleaner|Porter|Handyperson|Supervisor) \$([\d.]+)", card)}
+    burden = re.search(r"of (\d+(?:\.\d+)?)% for bargaining unit employees and (\d+(?:\.\d+)?)% for non-union", flat)
+    return WageSchedule(
+        union_rates=union_rates,
+        nonunion_rates=nonunion_rates,
+        union_burden=Decimal(burden.group(1)) / 100,
+        nonunion_burden=Decimal(burden.group(2)) / 100,
+        source=path.name,
+    )
+
+
+def load_contracts(contract_dir: Path, period_end: date, log: ExceptionLog) -> tuple[list[BuildingTerms], WageSchedule]:
+    terms: list[BuildingTerms] = []
+    amendments, wage = [], None
+    for path in sorted(contract_dir.glob("*.pdf")):
+        text = pdf_text(path)
+        head = _flat(text[:600]).upper()
+        if "WAGE SCHEDULE" in head:
+            wage = parse_wage_schedule(path, text, period_end.year)
+        elif head.lstrip().startswith("AMENDMENT") or "AMENDMENT NO" in head:
+            amendments.append((path, text))
+        elif "MASTER SERVICES AGREEMENT" in head:
+            terms += parse_agreement(path, text, log)
+        else:
+            log.add(path.name, path.name, "unrecognised contract document", "ignored", 0.0)
+    for path, text in amendments:
+        parse_amendment(path, text, terms, log)
+    if wage is None:
+        raise RuntimeError("no wage schedule found in contracts")
+    return terms, wage

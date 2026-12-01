@@ -1,0 +1,64 @@
+from datetime import date
+from decimal import Decimal
+
+from app.finance_reports import money, parse_ar_open, parse_gl_labor, parse_invoice_register, register_total
+
+INV = """NORTHGATE BUILDING SERVICES LLC
+INVOICE REGISTER     PERIOD: 2026-10     RUN: 11/02/26 06:14
+
+Invoice,Inv Date,Cust No,Customer,Svc Period,Site,Ln,Type,Svc Date,Description,Amount
+NBS-40311,10/31/26,C-1001,Halcyon Properties,2026-10,Halcyon Twr,1,CONTRACT,,Contract cleaning,"72,400.00"
+NBS-40314,10/05/26,C-1002,Meridian Realty Partners,2026-10,Meridian 1,1,COVERAGE,10/02/26,Coverage 10/02 Night - overtime Jose Hernandez (ref P-1002-001),461.78
+CM-NBS-40817,10/27/26,C-1002,Meridian Realty Partners,2026-10,Meridian 1,1,CREDIT,10/14/26,Service credit,"(1,250.00)"
+,,,,,,,,,REPORT TOTAL,"71,611.78"
+"""
+
+AR = """ENTITY|CUST_NO|CUST_NAME|DOC_TYPE|DOC_NO|APPLY_TO|DOC_DATE|DUE_DATE|AMOUNT
+NBS|C-1002|Meridian|INV|NBS-39784||30-SEP-26|30-OCT-26|127049.99
+NBS|C-1002|Meridian|PMT|PMT-624621|NBS-39784|27-OCT-26||76229.99-
+NBS|C-1002|Meridian|CM|CM-NBS-40817||27-OCT-26||1250.00-
+*** END OF REPORT *** 3 RECORDS AS OF 31-OCT-26
+"""
+
+GL = """
+                   NORTHGATE BUILDING SERVICES LLC                    PAGE   1
+PERIOD 2026-10
+
+DEPT  ACCT  ACCOUNT NAME                        WK ENDING           AMOUNT
+----  ----  ----------------------------------  ----------  --------------
+410   5100  WAGES - STRAIGHT TIME               10/04/26          4,491.20
+410   5200  PAYROLL TAXES AND UNION BENEFITS    11/01/26          3,381.82
+            DEPT 410 TOTAL                                        7,873.02
+
+            ENTITY TOTAL                                          7,873.02
+"""
+
+
+def test_money_formats():
+    assert money('72,400.00') == Decimal("72400.00")
+    assert money("(1,250.00)") == Decimal("-1250.00")
+    assert money("1250.00-") == Decimal("-1250.00")
+
+
+def test_invoice_register():
+    lines = parse_invoice_register("NBS", INV)
+    assert len(lines) == 3
+    assert lines[0].amount == Decimal("72400.00") and lines[0].service_date is None
+    assert lines[1].posting_ref == "P-1002-001" and lines[1].service_date == date(2026, 10, 2)
+    assert lines[2].amount == Decimal("-1250.00")
+    assert sum(l.amount for l in lines) == register_total(INV)
+
+
+def test_ar_open():
+    docs = parse_ar_open(AR)
+    assert [d.doc_type for d in docs] == ["INV", "PMT", "CM"]
+    assert docs[0].due_date == date(2026, 10, 30)
+    assert docs[1].amount == Decimal("-76229.99") and docs[1].apply_to == "NBS-39784"
+    assert docs[2].due_date is None
+
+
+def test_gl_labor_ties_to_its_own_totals():
+    rep = parse_gl_labor("NBS", GL)
+    assert len(rep.lines) == 2
+    assert rep.lines[1].week_ending == date(2026, 11, 1)
+    assert sum(l.amount for l in rep.lines) == rep.dept_totals["410"] == rep.entity_total

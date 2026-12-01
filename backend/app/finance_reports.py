@@ -1,0 +1,167 @@
+"""Parsers for the three ERP print reports. Pure functions over the report text."""
+
+import csv
+import io
+import re
+from dataclasses import dataclass
+from datetime import date, datetime
+from decimal import Decimal
+
+
+def money(text: str) -> Decimal:
+    """'72,400.00' -> 72400.00 ; '(1,250.00)' -> -1250.00 ; '1250.00-' -> -1250.00"""
+    t = text.strip().replace(",", "").replace("$", "")
+    neg = False
+    if t.startswith("(") and t.endswith(")"):
+        neg, t = True, t[1:-1]
+    if t.endswith("-"):
+        neg, t = True, t[:-1]
+    if t.startswith("-"):
+        neg, t = True, t[1:]
+    value = Decimal(t)
+    return -value if neg else value
+
+
+def us_date(text: str) -> date | None:
+    t = text.strip()
+    if not t:
+        return None
+    for fmt in ("%m/%d/%y", "%m/%d/%Y", "%d-%b-%y", "%Y-%m-%d"):
+        try:
+            return datetime.strptime(t.title() if "-" in t and fmt == "%d-%b-%y" else t, fmt).date()
+        except ValueError:
+            continue
+    raise ValueError(f"unrecognised date {text!r}")
+
+
+@dataclass(frozen=True)
+class InvoiceLine:
+    entity: str
+    invoice: str
+    invoice_date: date
+    customer_no: str
+    customer: str
+    service_period: str
+    site: str
+    line: int
+    type: str
+    service_date: date | None
+    description: str
+    amount: Decimal
+
+    @property
+    def ref(self) -> str:
+        return f"{self.invoice}#{self.line}"
+
+    @property
+    def posting_ref(self) -> str | None:
+        m = re.search(r"\bref\s+(P-[\w-]+)", self.description)
+        return m.group(1) if m else None
+
+
+def parse_invoice_register(entity: str, text: str) -> list[InvoiceLine]:
+    lines = text.splitlines()
+    start = next(i for i, l in enumerate(lines) if l.startswith("Invoice,"))
+    rows = csv.DictReader(io.StringIO("\n".join(lines[start:])))
+    out = []
+    for r in rows:
+        if not r.get("Invoice"):  # REPORT TOTAL row
+            continue
+        out.append(InvoiceLine(
+            entity=entity,
+            invoice=r["Invoice"].strip(),
+            invoice_date=us_date(r["Inv Date"]),
+            customer_no=r["Cust No"].strip(),
+            customer=r["Customer"].strip(),
+            service_period=r["Svc Period"].strip(),
+            site=r["Site"].strip(),
+            line=int(r["Ln"]),
+            type=r["Type"].strip().upper(),
+            service_date=us_date(r["Svc Date"]),
+            description=r["Description"].strip(),
+            amount=money(r["Amount"]),
+        ))
+    return out
+
+
+def register_total(text: str) -> Decimal | None:
+    m = re.search(r"REPORT TOTAL,\"?([\d,().-]+)\"?", text)
+    return money(m.group(1)) if m else None
+
+
+@dataclass(frozen=True)
+class ArDoc:
+    entity: str
+    customer_no: str
+    customer: str
+    doc_type: str  # INV, PMT, CM, ...
+    doc_no: str
+    apply_to: str
+    doc_date: date
+    due_date: date | None
+    amount: Decimal
+
+
+def parse_ar_open(text: str) -> list[ArDoc]:
+    out = []
+    lines = [l for l in text.splitlines() if l.strip() and not l.startswith("***")]
+    header = [h.strip() for h in lines[0].split("|")]
+    for l in lines[1:]:
+        r = dict(zip(header, (c.strip() for c in l.split("|"))))
+        out.append(ArDoc(
+            entity=r["ENTITY"],
+            customer_no=r["CUST_NO"],
+            customer=r["CUST_NAME"],
+            doc_type=r["DOC_TYPE"].upper(),
+            doc_no=r["DOC_NO"],
+            apply_to=r.get("APPLY_TO", ""),
+            doc_date=us_date(r["DOC_DATE"]),
+            due_date=us_date(r.get("DUE_DATE", "")),
+            amount=money(r["AMOUNT"]),
+        ))
+    return out
+
+
+def ar_record_count(text: str) -> int | None:
+    m = re.search(r"(\d+) RECORDS", text)
+    return int(m.group(1)) if m else None
+
+
+@dataclass(frozen=True)
+class GlLine:
+    entity: str
+    dept: str
+    account: str
+    account_name: str
+    week_ending: date
+    amount: Decimal
+
+    @property
+    def ref(self) -> str:
+        return f"{self.entity}/GL/{self.dept}/{self.account}/{self.week_ending.isoformat()}"
+
+
+GL_ROW = re.compile(
+    r"^(?P<dept>\d{3,})\s+(?P<acct>\d{3,})\s+(?P<name>.+?)\s+(?P<wk>\d{2}/\d{2}/\d{2,4})\s+(?P<amt>[\d,().-]+)\s*$"
+)
+GL_DEPT_TOTAL = re.compile(r"^\s+DEPT\s+(?P<dept>\d+)\s+TOTAL\s+(?P<amt>[\d,().-]+)\s*$")
+GL_ENTITY_TOTAL = re.compile(r"^\s+ENTITY TOTAL\s+(?P<amt>[\d,().-]+)\s*$")
+
+
+@dataclass
+class GlReport:
+    lines: list[GlLine]
+    dept_totals: dict[str, Decimal]
+    entity_total: Decimal | None
+
+
+def parse_gl_labor(entity: str, text: str) -> GlReport:
+    lines, dept_totals, entity_total = [], {}, None
+    for raw in text.splitlines():
+        if m := GL_ROW.match(raw):
+            lines.append(GlLine(entity, m["dept"], m["acct"], m["name"].strip(), us_date(m["wk"]), money(m["amt"])))
+        elif m := GL_DEPT_TOTAL.match(raw):
+            dept_totals[m["dept"]] = money(m["amt"])
+        elif m := GL_ENTITY_TOTAL.match(raw):
+            entity_total = money(m["amt"])
+    return GlReport(lines, dept_totals, entity_total)

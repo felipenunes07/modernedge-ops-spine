@@ -1,0 +1,173 @@
+"""Write absences to payroll exactly once.
+
+What the payroll API does (checked against the running service):
+- POST /v1/absences has no idempotency key and accepts duplicates.
+- A 503 (or a timeout) can still have created the submission. So a failed POST is never blindly retried:
+  we look the employee and date up first, and only post again if nothing of ours is there.
+- Submissions are processed asynchronously to POSTED or REJECTED; DELETE voids one.
+
+Every submission carries a key in its note ("ME:<source>:<ref>:<date>"), so a re-run recognises its
+own writes. After writing, a reconciliation pass leaves exactly one live submission per absence
+and voids anything else of ours. Every request and response goes to the audit log.
+"""
+
+import json
+import logging
+import time
+from dataclasses import dataclass
+from datetime import datetime, timezone
+from pathlib import Path
+
+import httpx
+
+from .clients import PayrollClient
+from .callouts import AbsenceEvent
+
+log = logging.getLogger(__name__)
+LIVE = {"RECEIVED", "POSTED"}
+KEY_PREFIX = "ME:"
+
+
+@dataclass
+class Submission:
+    event: AbsenceEvent
+    key: str
+    decision: str  # written | held_for_review
+    submission_id: str = ""
+    final_status: str = ""
+    reason: str = ""
+
+
+def event_key(ev: AbsenceEvent) -> str:
+    return f"{KEY_PREFIX}{ev.message.source}:{ev.message.ref}:{ev.date.isoformat()}"
+
+
+class Audit:
+    def __init__(self, path: Path, store=None):
+        self.path = path
+        self.store = store
+        path.parent.mkdir(parents=True, exist_ok=True)
+        self.f = path.open("a", encoding="utf-8")
+
+    def write(self, action: str, **data) -> None:
+        rec = {"at": datetime.now(timezone.utc).isoformat(), "action": action, **data}
+        self.f.write(json.dumps(rec, default=str) + "\n")
+        self.f.flush()
+        if self.store:
+            self.store.audit(rec)
+
+
+class PayrollWriter:
+    def __init__(self, client: PayrollClient, audit: Audit, dry_run: bool, settle_timeout: float = 90):
+        self.c = client
+        self.audit = audit
+        self.dry_run = dry_run
+        self.settle_timeout = settle_timeout
+
+    def _ours(self, employee_id: int, d: str) -> list[dict]:
+        return [s for s in self.c.absences(employee_id=employee_id, date=d) if (s.get("note") or "").startswith(KEY_PREFIX)]
+
+    def _void(self, s: dict, why: str) -> None:
+        self.audit.write("void", submission_id=s["submission_id"], employee_id=s["employee_id"], date=s["date"],
+                         code=s["code"], reason=why, dry_run=self.dry_run)
+        if not self.dry_run:
+            r = self.c.http.delete(f"/v1/absences/{s['submission_id']}")
+            for _ in range(6):
+                if r.status_code < 400 or r.status_code == 404:
+                    break
+                time.sleep(1.5)
+                r = self.c.http.delete(f"/v1/absences/{s['submission_id']}")
+            self.audit.write("void_result", submission_id=s["submission_id"], status=r.status_code, body=r.text[:300])
+
+    def write(self, sub: Submission) -> None:
+        ev = sub.event
+        emp_id, d = ev.employee.payroll_id, ev.date.isoformat()
+        code = ev.coded.code
+        body = {"employee_id": emp_id, "date": d, "code": code, "hours": 8,
+                "note": f"{sub.key} | received {ev.received_at:%m/%d %H:%M} | {ev.coded.rule}"}
+
+        # already there from an earlier run?
+        existing = [s for s in self._ours(emp_id, d) if s["status"] in LIVE]
+        same = [s for s in existing if s["code"] == code]
+        for s in existing:
+            if s["code"] != code:
+                self._void(s, f"superseded: code is now {code}")
+        if same:
+            sub.submission_id = same[0]["submission_id"]
+            for extra in same[1:]:
+                self._void(extra, "duplicate submission")
+            self.audit.write("exists", key=sub.key, submission_id=sub.submission_id, code=code)
+            return
+
+        if self.dry_run:
+            self.audit.write("dry_run_post", key=sub.key, body=body)
+            sub.submission_id = "DRY-RUN"
+            return
+
+        for attempt in range(1, 9):
+            self.audit.write("post", key=sub.key, attempt=attempt, body=body)
+            try:
+                r = self.c.post_absence(body)
+                status, text = r.status_code, r.text
+            except httpx.TransportError as e:
+                status, text = 0, repr(e)
+            self.audit.write("post_result", key=sub.key, attempt=attempt, status=status, body=text[:300])
+            if status == 202:
+                sub.submission_id = r.json()["submission_id"]
+                return
+            if status == 422:
+                sub.decision, sub.reason = "held_for_review", f"payroll rejected the request: {text[:200]}"
+                return
+            if status not in (0, 429) and status < 500:
+                sub.decision, sub.reason = "held_for_review", f"payroll returned HTTP {status}: {text[:200]}"
+                return
+            # the write may have happened anyway: look before posting again
+            time.sleep(min(1.5 * attempt, 6))
+            found = [s for s in self._ours(emp_id, d) if s["status"] in LIVE and s["code"] == code]
+            if found:
+                sub.submission_id = found[0]["submission_id"]
+                self.audit.write("recovered_after_error", key=sub.key, submission_id=sub.submission_id)
+                return
+        sub.decision, sub.reason = "held_for_review", "payroll unavailable after 8 attempts"
+
+    def reconcile(self, subs: list[Submission]) -> None:
+        """Exactly one live submission per written absence; void every other submission of ours."""
+        wanted = {s.submission_id for s in subs if s.decision == "written" and s.submission_id}
+        by_key = {s.key: s for s in subs if s.decision == "written"}
+        for s in self.c.absences():
+            note = s.get("note") or ""
+            if not note.startswith(KEY_PREFIX) or s["status"] not in LIVE:
+                continue
+            key = note.split(" | ")[0]
+            if s["submission_id"] in wanted:
+                continue
+            owner = by_key.get(key)
+            if owner and not owner.submission_id and s["code"] == owner.event.coded.code:
+                owner.submission_id = s["submission_id"]
+                wanted.add(s["submission_id"])
+                continue
+            self._void(s, "reconciliation: not the submission of record for its absence")
+
+    def settle(self, subs: list[Submission]) -> None:
+        """Wait for payroll to process our submissions and record the status it reports."""
+        pending = {s.submission_id: s for s in subs if s.decision == "written" and s.submission_id
+                   and s.submission_id != "DRY-RUN"}
+        deadline = time.time() + self.settle_timeout
+        while pending and time.time() < deadline:
+            for sid, s in list(pending.items()):
+                try:
+                    st = self.c.get_absence(sid)
+                except Exception as e:  # noqa: BLE001 - transient; try again next round
+                    log.info("status check %s failed: %s", sid, e)
+                    continue
+                s.final_status = st["status"]
+                if st["status"] != "RECEIVED":
+                    if st["status"] == "REJECTED":
+                        s.reason = f"payroll rejected: {st.get('reason')}"
+                    self.audit.write("final_status", submission_id=sid, status=st["status"], reason=st.get("reason"))
+                    del pending[sid]
+            if pending:
+                time.sleep(2)
+        for s in pending.values():
+            self.audit.write("final_status", submission_id=s.submission_id, status=s.final_status or "RECEIVED",
+                             reason="still processing at end of run")

@@ -1,0 +1,11 @@
+# client data and package are confidential: never commit them
+data/
+package/
+output/
+.env
+.venv/
+__pycache__/
+*.pyc
+.pytest_cache/
+node_modules/
+frontend/dist/

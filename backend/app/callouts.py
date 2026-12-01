@@ -1,0 +1,318 @@
+"""Call-out messages -> structured absence events -> payroll decisions.
+
+The LLM reads each message (extraction.py). Everything after that is deterministic: which day the
+message means, who the worker is, how much notice they gave, and the payroll code.
+"""
+
+from collections import defaultdict
+from dataclasses import dataclass, field
+from datetime import date, datetime, time, timedelta
+
+from .absence_rules import AbsenceRequest, CodedAbsence, Entitlement, code_absences
+from .exceptions import ExceptionLog
+from .extraction import CalloutExtraction, DayReference
+from .names import match_building, name_score
+from .resolve import Building, Employee
+
+SHIFT_START = {"DAY": time(7, 0), "NIGHT": time(16, 0)}
+WEEKDAYS = ["MON", "TUE", "WED", "THU", "FRI", "SAT", "SUN"]
+KIND_MAP = {"SICK": "SICK", "CLINIC": "CLINIC", "BEREAVEMENT": "BEREAVEMENT", "JURY": "JURY",
+            "FAMILY_EMERGENCY": "FAMILY_EMERGENCY", "PERSONAL": "PERSONAL"}
+
+
+@dataclass
+class Message:
+    """One call-out message from either channel, before interpretation."""
+    source: str  # reception_log | area_manager_chat
+    ref: str  # log row number or chat timestamp
+    channel: str  # Phone, Voicemail, Chat
+    posted_at: datetime  # when the message was logged / posted
+    received_at: datetime | None  # best evidence of when the employer received it
+    received_basis: str
+    caller: str
+    text: str
+
+
+@dataclass
+class AbsenceEvent:
+    message: Message
+    extraction: CalloutExtraction
+    employee: Employee | None
+    date: date | None
+    shift: str | None
+    kind: str | None
+    received_at: datetime | None
+    confidence: float
+    notes: list[str] = field(default_factory=list)
+    hold_reasons: list[str] = field(default_factory=list)
+    duplicates: list[Message] = field(default_factory=list)
+    alternate_received_at: datetime | None = None  # second reading of notice time, when unverifiable
+    corroborating_posting: str | None = None
+    coded: CodedAbsence | None = None
+
+    @property
+    def held(self) -> bool:
+        return bool(self.hold_reasons)
+
+    @property
+    def building(self) -> str | None:
+        return self.employee.home_building(self.date) if self.employee and self.date else None
+
+
+def resolve_days(refs: list[DayReference], base: date) -> list[date]:
+    out = []
+    for r in refs:
+        if r.kind == "TODAY":
+            out.append(base)
+        elif r.kind == "TOMORROW":
+            out.append(base + timedelta(days=1))
+        elif r.kind == "WEEKDAY" and r.weekday:
+            target = WEEKDAYS.index(r.weekday)
+            ahead = (target - base.weekday()) % 7 or 7  # "on Monday" said on a Monday means next Monday
+            out.append(base + timedelta(days=ahead))
+        elif r.kind == "DATE" and r.date:
+            out.append(date.fromisoformat(r.date))
+    return sorted(set(out))
+
+
+def stated_time(base: datetime, hhmm: str | None) -> datetime | None:
+    if not hhmm:
+        return None
+    try:
+        h, m = map(int, hhmm.split(":")[:2])
+    except ValueError:
+        return None
+    t = base.replace(hour=h, minute=m, second=0)
+    return t if t <= base else None  # a stated contact time after the message is not credible
+
+
+class PostingIndex:
+    """Dispatch call-out postings by (employee, date): independent evidence of who was out when."""
+
+    def __init__(self, postings: list[dict], site_building: dict[str, str], emps: dict[str, Employee]):
+        self.by_key: dict[tuple[str, date], list[dict]] = defaultdict(list)
+        for p in postings:
+            if p.get("reason") != "CALLOUT" or p.get("status") == "CANCELLED":
+                continue
+            d = date.fromisoformat(p["shift_date"])
+            b = site_building.get(p["site_id"])
+            for e in emps.values():
+                if name_score(p.get("absent_employee_text") or "", e.hr.first_name, e.hr.last_name) >= 0.85 \
+                        and (b is None or e.home_building(d) == b):
+                    self.by_key[(e.id, d)].append(p)
+
+    def find(self, emp: Employee, d: date) -> dict | None:
+        hits = self.by_key.get((emp.id, d))
+        return hits[0] if hits else None
+
+
+def build_messages(log_rows, chat) -> list[Message]:
+    out = []
+    for r in log_rows:
+        if r.channel.lower().startswith("voice"):
+            if r.vm_received:
+                received, basis = r.vm_received, "voicemail timestamp"
+            else:
+                received, basis = r.logged_at, "log time (voicemail has no timestamp)"
+        else:
+            received, basis = r.logged_at, "call logged"
+        out.append(Message("reception_log", r.ref, r.channel, r.logged_at, received, basis, r.caller, r.message))
+    for m in chat:
+        out.append(Message("area_manager_chat", m.ref, "Chat", m.at, m.at, "chat message time", m.author, m.text))
+    return out
+
+
+def interpret(msg: Message, x: CalloutExtraction, emps: dict[str, Employee], buildings: dict[str, Building],
+              postings: PostingIndex, threshold: float) -> AbsenceEvent | None:
+    """Turn one extracted message into an event (None when it is not an absence report)."""
+    if not x.is_absence_report:
+        return None
+    ev = AbsenceEvent(msg, x, None, None, x.shift, KIND_MAP.get(x.absence_type or ""), msg.received_at,
+                      x.confidence)
+
+    # when the employer received it: a time stated in the message (manager relaying a text) wins,
+    # except for voicemails without a phone-system timestamp, where it is only the caller's claim
+    stated = stated_time(msg.posted_at, x.stated_contact_time)
+    if stated and msg.channel != "Voicemail":
+        ev.received_at = stated
+        ev.notes.append(f"notice measured from stated contact time {stated:%H:%M}, message posted {msg.posted_at:%H:%M}")
+    elif msg.channel == "Voicemail" and msg.received_basis.startswith("log time"):
+        ev.alternate_received_at = stated
+        ev.notes.append("voicemail has no phone-system timestamp; notice time cannot be verified")
+
+    base = (ev.received_at or msg.posted_at)
+    days = resolve_days(x.days, base.date())
+    midnight_ambiguous = (
+        msg.channel == "Voicemail" and base.time() < time(5, 0) and any(r.kind == "TOMORROW" for r in x.days)
+    )
+
+    # who: name, then building and shift as filters
+    name_text = x.absent_worker_name or msg.caller
+    if msg.source == "reception_log" and msg.caller and x.absent_worker_name:
+        name_text = msg.caller if len(msg.caller) >= len(x.absent_worker_name) else x.absent_worker_name
+    scored = []
+    for e in emps.values():
+        s = max(name_score(name_text, e.hr.first_name, e.hr.last_name),
+                name_score(msg.caller, e.hr.first_name, e.hr.last_name) if msg.source == "reception_log" else 0)
+        if s >= 0.6:
+            scored.append((s, e))
+    stated_b, b_conf = match_building(x.building_text or "", list(buildings)) if x.building_text else (None, 0.0)
+    probe_day = days[0] if days else base.date()
+    if stated_b:
+        in_b = [(s, e) for s, e in scored if e.home_building(probe_day) == stated_b]
+        if in_b:
+            scored = in_b
+        elif scored:
+            ev.notes.append(f"stated building {stated_b} is not the home building of any name match")
+    if x.shift:
+        by_shift = [(s, e) for s, e in scored if e.hr.shift in (x.shift, "FLEX")]
+        scored = by_shift or scored
+    best = max((s for s, _ in scored), default=0)
+    top = [e for s, e in scored if s == best]
+
+    # dispatch postings as a tie-breaker for the date and the person
+    if midnight_ambiguous and top:
+        lit = days
+        alt = [d - timedelta(days=1) if r.kind == "TOMORROW" else d for d, r in zip(days, x.days)]
+        hit_lit = any(postings.find(e, d) for e in top for d in lit)
+        hit_alt = any(postings.find(e, d) for e in top for d in alt)
+        if hit_alt and not hit_lit:
+            days = alt
+            ev.notes.append("voicemail left after midnight said 'tomorrow'; dispatch posting shows the shift that night")
+        elif not hit_lit:
+            ev.hold_reasons.append("voicemail left after midnight says 'tomorrow': date is ambiguous")
+    if len(top) > 1:
+        posted = [e for e in top if any(postings.find(e, d) for d in days)]
+        if len(posted) == 1:
+            ev.notes.append(f"name matches {len(top)} employees; dispatch posting identifies {posted[0].id}")
+            top = posted
+            ev.confidence = min(ev.confidence, 0.85)
+        else:
+            ev.hold_reasons.append(f"'{name_text}' matches {len(top)} employees: {', '.join(e.id for e in top)}")
+    if not top:
+        ev.hold_reasons.append(f"'{name_text}' matches no employee")
+    else:
+        ev.employee = top[0] if len(top) == 1 else None
+        if ev.employee:
+            ev.confidence = min(ev.confidence, max(best, 0.8 if stated_b else best))
+
+    if not days:
+        ev.hold_reasons.append("message does not say which day")
+    ev.date = days[0] if days else None
+    ev._extra_days = days[1:]  # handled by expand()
+
+    if ev.kind is None:
+        if x.absence_type == "VACATION":
+            ev.notes.append("planned vacation, not a call-out")
+        else:
+            ev.hold_reasons.append(f"absence type '{x.absence_type}' has no payroll rule")
+    if ev.employee and ev.date:
+        hb = ev.employee.home_building(ev.date)
+        if stated_b and hb and stated_b != hb:
+            ev.notes.append(f"message says {stated_b}, employee's home building that day is {hb}")
+            ev.confidence = min(ev.confidence, 0.75)
+        if ev.employee.hr.shift in SHIFT_START:
+            if x.shift and x.shift != ev.employee.hr.shift:
+                ev.notes.append(f"message says {x.shift} shift, roster says {ev.employee.hr.shift}")
+            ev.shift = ev.employee.hr.shift
+        p = postings.find(ev.employee, ev.date)
+        if p:
+            ev.corroborating_posting = p["posting_id"]
+            ev.shift = ev.shift or {"D": "DAY", "N": "NIGHT"}.get(p.get("shift"))
+    if ev.shift is None:
+        ev.hold_reasons.append("shift unknown, so notice cannot be measured")
+    if ev.confidence < threshold:
+        ev.hold_reasons.append(f"confidence {ev.confidence:.2f} below review threshold {threshold}")
+    return ev
+
+
+def expand(ev: AbsenceEvent) -> list[AbsenceEvent]:
+    """One event per missed day ('out tonight and Friday' is two absences)."""
+    extra = getattr(ev, "_extra_days", [])
+    out = [ev]
+    for d in extra:
+        clone = AbsenceEvent(ev.message, ev.extraction, ev.employee, d, ev.shift, ev.kind, ev.received_at,
+                             ev.confidence, list(ev.notes), list(ev.hold_reasons), [], ev.alternate_received_at)
+        out.append(clone)
+    return out
+
+
+def dedupe(events: list[AbsenceEvent], log: ExceptionLog) -> list[AbsenceEvent]:
+    """Same employee and date reported twice (or through both channels) is one absence.
+    The earliest report is kept: notice runs from the first time the employer heard."""
+    keyed: dict[tuple, list[AbsenceEvent]] = defaultdict(list)
+    loose = []
+    for ev in events:
+        if ev.employee and ev.date:
+            keyed[(ev.employee.id, ev.date)].append(ev)
+        else:
+            loose.append(ev)
+    out = []
+    for (_, _), group in keyed.items():
+        group.sort(key=lambda e: (e.received_at or e.message.posted_at))
+        keep = group[0]
+        for dup in group[1:]:
+            keep.duplicates.append(dup.message)
+            if dup.kind and keep.kind and dup.kind != keep.kind:
+                keep.hold_reasons.append(f"reports disagree on the reason: {keep.kind} vs {dup.kind}")
+            log.add(dup.message.source, dup.message.ref,
+                    f"duplicate report of {keep.employee.id} absence on {keep.date}",
+                    f"merged into {keep.message.source} {keep.message.ref}", 0.95)
+        out.append(keep)
+    return out + loose
+
+
+def code_events(events: list[AbsenceEvent], period: tuple[date, date]) -> None:
+    """Apply Article 14 per employee in date order. Held events do not consume balances."""
+    by_emp: dict[str, list[AbsenceEvent]] = defaultdict(list)
+    for ev in events:
+        if not ev.employee or not ev.date or not ev.shift or not ev.kind:
+            continue
+        if not (period[0] <= ev.date <= period[1]):
+            ev.hold_reasons.append(f"date {ev.date} outside the open pay period")
+            continue
+        if ev.date.weekday() >= 5:
+            ev.hold_reasons.append(f"{ev.date} is a weekend; no scheduled shift")
+            continue
+        if not ev.employee.employed_on(ev.date):
+            ev.hold_reasons.append(f"{ev.employee.id} not employed on {ev.date}")
+            continue
+        if ev.employee.payroll_id is None:
+            ev.hold_reasons.append(f"{ev.employee.id} has no payroll record")
+        elif ev.employee.payroll_status != "ACTIVE":
+            ev.hold_reasons.append(f"{ev.employee.id} is {ev.employee.payroll_status} in payroll")
+        by_emp[ev.employee.id].append(ev)
+
+    for emp_events in by_emp.values():
+        e = emp_events[0].employee
+        ent = Entitlement(e.hr.union_member, e.hr.employment_type, e.hire_date, e.hr.sick_days_remaining,
+                          e.hr.clinic_day_used)
+
+        def req(ev, when):
+            start = datetime.combine(ev.date, SHIFT_START[ev.shift])
+            return AbsenceRequest(f"{ev.message.source}|{ev.message.ref}|{ev.date}", ev.kind, ev.date, when, start)
+
+        # re-run until no new hold appears, so a held absence never consumes a balance
+        for _ in range(len(emp_events) + 1):
+            live = [ev for ev in emp_events if not ev.held]
+            coded = {c.ref: c for c in code_absences(ent, [req(ev, ev.received_at) for ev in live])}
+            new_hold = False
+            for ev in live:
+                ev.coded = coded[f"{ev.message.source}|{ev.message.ref}|{ev.date}"]
+                if ev.coded.code is None:
+                    ev.hold_reasons.append(ev.coded.review_reason)
+                    new_hold = True
+                elif ev.alternate_received_at:
+                    alt = code_absences(ent, [req(ev, ev.alternate_received_at)])[0]
+                    if alt.code != ev.coded.code:
+                        ev.hold_reasons.append(
+                            f"code depends on unverifiable voicemail time: {ev.coded.code} by log time "
+                            f"{ev.received_at:%H:%M}, {alt.code} by caller's stated time "
+                            f"{ev.alternate_received_at:%H:%M}")
+                        new_hold = True
+            if not new_hold:
+                break
+        for ev in emp_events:
+            if ev.held and ev.coded is None:
+                # code it anyway so the reviewer sees the proposed code, without consuming balance
+                ev.coded = code_absences(ent, [req(ev, ev.received_at or ev.message.posted_at)])[0]

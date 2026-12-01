@@ -1,0 +1,269 @@
+"""One run: read every source, resolve, decide, write payroll, compute KPIs, write ./output."""
+
+import csv
+import logging
+import shutil
+from collections import Counter
+from dataclasses import dataclass, field
+from datetime import date
+from decimal import Decimal
+from pathlib import Path
+
+from . import callouts as co
+from .clients import DispatchClient, FinanceClient, PayrollClient
+from .config import Settings
+from .contracts import load_contracts
+from .coverage import attach_punches, backup_note, build_coverage, match_invoices, Coverage
+from .exceptions import ExceptionLog
+from .extraction import read_callout, read_paf
+from .finance_reports import (ar_record_count, parse_ar_open, parse_gl_labor, parse_invoice_register,
+                              register_total)
+from .kpis import BUCKETS, KPI_COLUMNS, ar_aging, compute_kpis
+from .llm import Llm, LlmUnavailable
+from .names import match_building
+from .payroll_writer import Audit, PayrollWriter, Submission, event_key
+from .resolve import build_employees, match_badges, match_payroll, match_workers, resolve_buildings
+from .sources import read_callout_log, read_chat, read_labor_budget, read_punches, read_roster
+from .ties import tie_outs
+
+log = logging.getLogger("pipeline")
+
+
+@dataclass
+class RunResult:
+    settings: Settings
+    buildings: dict
+    employees: dict
+    events: list
+    submissions: list
+    coverage: list
+    kpis: dict
+    ar_totals: dict
+    ar_items: list
+    invoice_lines: list
+    gl_lines: list
+    punches: list
+    badges: dict
+    exceptions: ExceptionLog
+    wages: object = None
+    ties: list = field(default_factory=list)
+    messages: list = field(default_factory=list)
+
+
+def derive_period(punches) -> str:
+    months = Counter(p.at.strftime("%Y-%m") for p in punches)
+    return months.most_common(1)[0][0]
+
+
+def run(s: Settings, store=None) -> RunResult:
+    xlog = ExceptionLog()
+    out = s.output_dir
+    out.mkdir(parents=True, exist_ok=True)
+    llm = Llm(s)
+
+    # ---------------------------------------------------------------- local files
+    roster = read_roster(s.data_dir)
+    punches, ta_codes = read_punches(s.data_dir)
+    if not s.period:
+        object.__setattr__(s, "period", derive_period(punches))
+    start, end = s.period_start, s.period_end
+    log.info("period %s (%s to %s)", s.period, start, end)
+    log_rows = read_callout_log(s.data_dir)
+    chat = read_chat(s.data_dir)
+    budget = read_labor_budget(s.data_dir)
+    terms, wages = load_contracts(s.data_dir / "contracts", end, xlog)
+
+    pafs = []
+    for path in sorted((s.data_dir / "hr" / "personnel_action_forms").glob("*.pdf")):
+        try:
+            pafs.append((path.name, read_paf(llm, path)))
+        except LlmUnavailable as e:
+            xlog.add(f"personnel_action_forms/{path.name}", path.name, f"scanned form could not be read: {e}",
+                     "form not applied; roster used as is", 0.0)
+
+    # ---------------------------------------------------------------- APIs
+    payroll, dispatch, finance = PayrollClient(s), DispatchClient(s), FinanceClient(s)
+    payroll_emps = payroll.employees()
+    payroll_codes = {c["code"] for c in payroll.codes()}
+    d_sites, d_workers, postings = dispatch.sites(), dispatch.workers(), dispatch.postings()
+    entities = [e["entity_code"] for e in finance.entities()]
+    f_sites = finance.sites()
+    invoice_lines, ar_docs, gl_lines = [], [], []
+    for ent in entities:
+        inv_text = finance.report("INV_REG", ent, s.period)
+        lines = parse_invoice_register(ent, inv_text)
+        total = register_total(inv_text)
+        if total is not None and sum(l.amount for l in lines) != total:
+            xlog.add(f"{ent}/INV_REG", ent, f"parsed lines {sum(l.amount for l in lines)} != report total {total}",
+                     "lines used as parsed", 0.3)
+        invoice_lines += lines
+        ar_text = finance.report("AR_OPEN", ent, s.period)
+        docs = parse_ar_open(ar_text)
+        if (n := ar_record_count(ar_text)) is not None and n != len(docs):
+            xlog.add(f"{ent}/AR_OPEN", ent, f"parsed {len(docs)} records, report says {n}", "records used as parsed", 0.3)
+        ar_docs += docs
+        gl = parse_gl_labor(ent, finance.report("GL_LABOR", ent, s.period))
+        for dept, tot in gl.dept_totals.items():
+            parsed = sum(l.amount for l in gl.lines if l.dept == dept)
+            if parsed != tot:
+                xlog.add(f"{ent}/GL_LABOR", dept, f"parsed {parsed} != department total {tot}", "lines used as parsed", 0.3)
+        gl_lines += gl.lines
+
+    # ---------------------------------------------------------------- resolve
+    buildings = resolve_buildings(terms, roster, budget, punches, pafs, f_sites, d_sites, ta_codes, xlog)
+    emps = build_employees(roster, buildings, pafs, start, end, xlog)
+    match_payroll(emps, payroll_emps, xlog)
+    workers = match_workers(emps, d_workers, xlog)
+    badges = match_badges(emps, punches, xlog)
+    site_building = {sid: b.name for b in buildings.values() for sid in b.dispatch_site_ids}
+    check_budget(budget, emps, buildings, wages, xlog)
+    check_clients(buildings, invoice_lines, xlog)
+
+    # ---------------------------------------------------------------- call-outs
+    postings_idx = co.PostingIndex(postings, site_building, emps)
+    messages = co.build_messages(log_rows, chat)
+    events = []
+    for m in messages:
+        try:
+            x = read_callout(llm, m.source, m.channel, f"{m.posted_at:%a %Y-%m-%d %H:%M}", m.caller, m.text)
+        except LlmUnavailable as e:
+            xlog.add(m.source, m.ref, f"message could not be read: {e}", "not processed; needs manual entry", 0.0)
+            continue
+        ev = co.interpret(m, x, emps, buildings, postings_idx, s.review_threshold)
+        if ev is None:
+            if m.source == "reception_log":  # chat chatter is not worth a row; reception calls are
+                xlog.add(m.source, m.ref, f"not an absence: {x.not_absence_reason or x.english_summary}",
+                         "excluded from call-outs and payroll", x.confidence)
+            continue
+        if ev.kind is None and x.absence_type == "VACATION":
+            xlog.add(m.source, m.ref, "planned vacation reported as a call-out", "excluded from call-outs and payroll", 0.9)
+            continue
+        events += co.expand(ev)
+    events = co.dedupe(events, xlog)
+    co.code_events(events, (start, end))
+    for ev in events:
+        if ev.coded and ev.coded.code and ev.coded.code not in payroll_codes:
+            ev.hold_reasons.append(f"code {ev.coded.code} not accepted by payroll")
+
+    # ---------------------------------------------------------------- payroll
+    audit = Audit(out / "payroll_audit.jsonl", store)
+    writer = PayrollWriter(payroll, audit, dry_run=s.payroll_mode == "dry-run")
+    subs: list[Submission] = []
+    for ev in sorted(events, key=lambda e: (e.date or date.max, e.message.source, e.message.ref)):
+        if ev.held or not (ev.employee and ev.date and ev.coded and ev.coded.code):
+            reason = "; ".join(ev.hold_reasons) or "incomplete event"
+            subs.append(Submission(ev, event_key(ev) if ev.date else "", "held_for_review", reason=reason))
+            xlog.add(ev.message.source, ev.message.ref, f"held for review: {reason}",
+                     f"proposed code {ev.coded.code if ev.coded else '-'} not written", ev.confidence)
+            continue
+        sub = Submission(ev, event_key(ev), "written", reason=ev.coded.rule)
+        writer.write(sub)
+        subs.append(sub)
+    if not writer.dry_run:
+        writer.reconcile(subs)
+        writer.settle(subs)
+
+    # ---------------------------------------------------------------- coverage and finance
+    cov = build_coverage(postings, site_building, buildings, workers, emps, wages, (start, end), xlog)
+    attach_punches(cov, punches, badges, buildings)
+    match_invoices(cov, invoice_lines, buildings, s.period, xlog)
+    kpis = compute_kpis(buildings, emps, events, cov, invoice_lines, gl_lines, s.period, start, end, xlog)
+    ar_totals, ar_items = ar_aging(ar_docs, end, xlog)
+
+    res = RunResult(s, buildings, emps, events, subs, cov, kpis, ar_totals, ar_items, invoice_lines, gl_lines,
+                    punches, badges, xlog, wages=wages, messages=messages)
+    res.ties = tie_outs(res)
+    write_outputs(res)
+    if store:
+        store.save(res)
+    log.info("LLM calls this run: %d", llm.calls)
+    return res
+
+
+def check_budget(budget, emps, buildings, wages, xlog) -> None:
+    """The old labor budget is not a source of truth; flag where it disagrees with HR and the CBA."""
+    names = list(buildings)
+    stale = []
+    for row in budget:
+        b = match_building(row.building_text, names)[0]
+        toks = row.employee.upper().split()
+        cands = [e for e in emps.values() if e.hr.first_name.upper() == toks[0] and e.hr.last_name.upper() == toks[-1]]
+        if len(cands) > 1 and b:
+            cands = [e for e in cands if e.buildings_by_code.get(e.hr.home_location) == b] or cands
+        if len(cands) != 1:
+            xlog.add("labor_budget", row.ref, f"budget employee '{row.employee}' not uniquely in HR roster",
+                     "budget row not used", 0.3)
+            continue
+        e = cands[0]
+        if e.hr.employment_type != "PERMANENT" and row.status.lower().startswith("perm"):
+            xlog.add("labor_budget", row.ref, f"budget lists {e.name} as {row.status} at {row.building_text}; HR says {e.hr.employment_type}",
+                     "HR roster used", 0.9)
+        expected = wages.base_rate(e.hr.job_class, e.hr.union_member, e.hr.employment_type)
+        if row.rate != expected:
+            stale.append(f"{row.ref.split(':')[-1]}")
+    if stale:
+        xlog.add("labor_budget", f"rows {', '.join(stale)}",
+                 f"{len(stale)} of {len(budget)} budget rates differ from the {wages.source} rates for the period "
+                 "(the budget carries the prior year's rates)", "wage schedule used for all costing", 0.95)
+
+
+def check_clients(buildings, invoice_lines, xlog) -> None:
+    """Agreement client names vs the ERP customer on the building's invoices."""
+    names = list(buildings)
+    seen = set()
+    for l in invoice_lines:
+        b = match_building(l.site, names)[0]
+        if not b or (b, l.customer, l.entity) in seen:
+            continue
+        seen.add((b, l.customer, l.entity))
+        client = buildings[b].client
+        if l.customer.lower() != client.lower():
+            xlog.add(f"{l.entity}/INV_REG", f"{l.customer_no} {l.customer}",
+                     f"ERP customer name differs from agreement client '{client}' for {b}",
+                     "treated as the same client (matched by building)", 0.85)
+
+
+def write_outputs(r: RunResult) -> None:
+    out = r.settings.output_dir
+    with (out / "kpis_by_building.csv").open("w", newline="", encoding="utf-8") as f:
+        w = csv.DictWriter(f, fieldnames=KPI_COLUMNS)
+        w.writeheader()
+        for name in sorted(r.kpis):
+            w.writerow(r.kpis[name].row())
+    with (out / "ar_aging.csv").open("w", newline="", encoding="utf-8") as f:
+        w = csv.writer(f)
+        w.writerow(["bucket", "open_amount"])
+        for b in BUCKETS:
+            w.writerow([b, f"{r.ar_totals[b]:.2f}"])
+    with (out / "payroll_submissions.csv").open("w", newline="", encoding="utf-8") as f:
+        w = csv.writer(f)
+        w.writerow(["source", "source_ref", "employee_id", "date", "code", "decision", "submission_id",
+                    "final_status", "reason"])
+        for s in r.submissions:
+            ev = s.event
+            w.writerow([
+                ev.message.source, ev.message.ref,
+                ev.employee.payroll_id if ev.employee and ev.employee.payroll_id else "",
+                ev.date.isoformat() if ev.date else "",
+                ev.coded.code if ev.coded and ev.coded.code else "",
+                s.decision,
+                s.submission_id if s.decision == "written" else "",
+                s.final_status if s.decision == "written" else "",
+                s.reason,
+            ])
+    notes_dir = out / "backup_notes"
+    if notes_dir.exists():
+        shutil.rmtree(notes_dir)
+    notes_dir.mkdir()
+    for c in r.coverage:
+        b = r.buildings.get(c.building) if c.building else None
+        if not (b and c.filled and c.billable is not None and c.covering and b.terms.backup_template):
+            continue
+        (notes_dir / f"{c.id}.txt").write_text(backup_note(c, b), encoding="utf-8")
+        if b.terms.backup_template == "A" and None in c.on_site:
+            r.exceptions.add("time_attendance", c.id,
+                             f"{'clock-in' if c.on_site[0] is None else 'clock-out'} missing for {c.covering.id} on {c.date}",
+                             "backup note says 'Not recorded'", 0.9)
+        if c.absent is None:
+            r.exceptions.add("dispatch/postings", c.id, "position covered unknown", "backup note says 'Not recorded'", 0.5)
+    r.exceptions.write(out / "exceptions.csv")

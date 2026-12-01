@@ -1,0 +1,126 @@
+"""What the LLM is asked to read, and nothing more.
+
+Two jobs: read scanned Personnel Action Forms, and turn one call-out message (reception log row
+or chat message) into facts. The model never decides a payroll code, a date or a notice period.
+"""
+
+from pathlib import Path
+from typing import Literal
+
+from pydantic import BaseModel, Field, field_validator
+
+from .llm import Llm, file_digest, pdf_block
+
+
+# ---------------------------------------------------------------- Personnel Action Forms
+
+class PafApproval(BaseModel):
+    role: str = Field(description="Approval row label, e.g. Human Resources, Operations, Payroll")
+    signed: bool = Field(description="True only if a signature is visibly present in the Signature cell")
+    signer: str | None
+    date: str | None = Field(description="Date in the Date cell as YYYY-MM-DD, or null if empty")
+
+
+class PafExtraction(BaseModel):
+    action: Literal["NEW_HIRE", "TRANSFER", "TERMINATION", "RATE_CHANGE", "LEAVE_OF_ABSENCE", "UNKNOWN"]
+    employee_name: str
+    employee_id: str | None
+    job_class: str | None
+    union_member: bool | None
+    effective_date: str | None = Field(description="YYYY-MM-DD")
+    from_location: str | None = Field(description="Verbatim text of the From row, if any")
+    to_location: str | None = Field(description="Verbatim text of the To row, if any")
+    location: str | None = Field(description="Verbatim text of the Location row, if any")
+    other_fields: list[str] = Field(description="Any other rows as 'Label: value'")
+    remarks: str | None
+    approvals: list[PafApproval]
+    legibility: float = Field(description="0 to 1, how confident you are that you read every field correctly")
+
+
+PAF_SYSTEM = """You transcribe scanned HR Personnel Action Forms. Report exactly what is on the page.
+Mark the action whose box is checked with an X. For each approval row, signed is true only when the
+Signature cell visibly contains a signature; an empty cell is false even if other rows are signed.
+Do not infer or complete anything that is not written."""
+
+
+def read_paf(llm: Llm, path: Path) -> PafExtraction:
+    return llm.extract(
+        PAF_SYSTEM,
+        [pdf_block(path), {"type": "text", "text": "Transcribe this Personnel Action Form."}],
+        PafExtraction,
+        cache_parts=("paf", file_digest(path)),
+    )
+
+
+# ---------------------------------------------------------------- Call-outs
+
+AbsenceType = Literal["SICK", "CLINIC", "BEREAVEMENT", "JURY", "FAMILY_EMERGENCY", "PERSONAL", "VACATION", "OTHER"]
+
+
+class DayReference(BaseModel):
+    kind: Literal["TODAY", "TOMORROW", "WEEKDAY", "DATE"] = Field(
+        description="TODAY for today/tonight/this morning; TOMORROW for tomorrow; WEEKDAY for a named "
+                    "weekday ('on Monday', 'Friday'); DATE for an explicit calendar date")
+    weekday: Literal["MON", "TUE", "WED", "THU", "FRI", "SAT", "SUN"] | None
+    date: str | None = Field(description="YYYY-MM-DD, only when kind is DATE")
+    words: str = Field(description="The words in the message that refer to this day, verbatim")
+
+
+class CalloutExtraction(BaseModel):
+    is_absence_report: bool = Field(
+        description="True if the message reports that a worker will miss (part of) a scheduled shift")
+    not_absence_reason: str | None = Field(
+        description="When false: what the message is instead (late arrival, payroll question, chatter...)")
+    is_repeat_of_earlier_report: bool = Field(
+        description="True if the message says it confirms or repeats a call-out already made "
+                    "('called back to confirm', 'said they called the front desk too')")
+    absent_worker_name: str | None = Field(description="Name of the absent worker exactly as written")
+    absence_type: AbsenceType | None = Field(
+        description="SICK: the worker is ill. FAMILY_EMERGENCY: a family member (e.g. child) is ill or an "
+                    "urgent family matter. CLINIC: a medical appointment / clinic day. BEREAVEMENT: death in "
+                    "the family. JURY: jury duty. PERSONAL: personal day. VACATION: planned vacation")
+    building_text: str | None = Field(description="Building as written, e.g. 'Meridian One Bldg', 'Corlett'")
+    shift: Literal["DAY", "NIGHT"] | None = Field(
+        description="NIGHT if the message says night/tonight shift or 'tonight'; DAY if day shift or today "
+                    "in a day context; null if not stated")
+    days: list[DayReference] = Field(description="Every day the worker says they will miss")
+    stated_contact_time: str | None = Field(
+        description="HH:MM (24h) if the message states when the worker actually made contact, different "
+                    "from the message time, e.g. 'texted me this morning around 10:32' -> '10:32', "
+                    "'it's about 11 in the morning' -> '11:00'. Otherwise null")
+    english_summary: str = Field(description="One-line English translation/summary of the message")
+    confidence: float = Field(description="0 to 1: how sure you are about the fields above")
+
+    @field_validator("confidence")
+    @classmethod
+    def _clip(cls, v: float) -> float:
+        return max(0.0, min(1.0, v))
+
+
+CALLOUT_SYSTEM = """You read attendance messages for a building-services company. Messages come from a
+reception call log (typed by reception, sometimes transcribed voicemails, often in Spanish, Albanian or
+Serbian) or from the area managers' group chat (a manager relaying what a worker told them).
+Extract only what the message says. Do not compute dates: describe each missed day as TODAY, TOMORROW,
+a WEEKDAY or an explicit DATE, using the words of the message ('tonight' and 'today' are TODAY,
+'mañana', 'nesër', 'sutra' are TOMORROW, 'sot', 'sonte', 'hoy', 'esta noche' are TODAY).
+A worker sick themselves is SICK; a sick child or family member is FAMILY_EMERGENCY.
+If the message is not an absence report (running late, a question, building chatter), say so."""
+
+
+def callout_prompt(channel: str, when: str, caller: str, message: str) -> str:
+    return (
+        f"Channel: {channel}\n"
+        f"Message received/posted: {when}\n"
+        f"Caller / author: {caller}\n"
+        f"Message: {message}"
+    )
+
+
+def read_callout(llm: Llm, source: str, channel: str, when: str, caller: str, message: str) -> CalloutExtraction:
+    text = callout_prompt(channel, when, caller, message)
+    return llm.extract(
+        CALLOUT_SYSTEM,
+        [{"type": "text", "text": text}],
+        CalloutExtraction,
+        cache_parts=("callout", source, text),
+    )

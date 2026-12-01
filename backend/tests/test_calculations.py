@@ -1,0 +1,75 @@
+from datetime import date, datetime
+from decimal import Decimal
+
+from app.callouts import resolve_days, stated_time
+from app.coverage import billable_amount, final_assignment
+from app.exceptions import ExceptionLog
+from app.extraction import DayReference
+from app.finance_reports import ArDoc
+from app.kpis import ar_aging, bucket
+
+
+def ref(kind, weekday=None, d=None):
+    return DayReference(kind=kind, weekday=weekday, date=d, words="")
+
+
+def test_relative_days():
+    thu = date(2026, 10, 22)
+    assert resolve_days([ref("TODAY")], thu) == [thu]
+    assert resolve_days([ref("TOMORROW")], thu) == [date(2026, 10, 23)]
+    assert resolve_days([ref("TODAY"), ref("WEEKDAY", "FRI")], thu) == [thu, date(2026, 10, 23)]
+    assert resolve_days([ref("WEEKDAY", "TUE")], thu) == [date(2026, 10, 27)]  # "jury duty on Tuesday"
+    assert resolve_days([ref("WEEKDAY", "MON")], date(2026, 10, 9)) == [date(2026, 10, 12)]
+    # the same weekday means next week, not today
+    assert resolve_days([ref("WEEKDAY", "THU")], thu) == [date(2026, 10, 29)]
+
+
+def test_stated_contact_time_must_precede_the_message():
+    posted = datetime(2026, 10, 15, 13, 20)
+    assert stated_time(posted, "10:32") == datetime(2026, 10, 15, 10, 32)
+    assert stated_time(posted, "14:00") is None
+    assert stated_time(posted, None) is None
+
+
+def test_billable_amount_matches_client_invoices():
+    # figures the client actually billed, recomputed from the agreement formula
+    assert billable_amount(Decimal("25.35"), True, Decimal("0.32"), Decimal("0.15")) == Decimal("461.78")
+    assert billable_amount(Decimal("24.10"), False, Decimal("0.32"), Decimal("0.15")) == Decimal("292.67")
+    assert billable_amount(Decimal("21.00"), False, Decimal("0.18"), Decimal("0.15")) == Decimal("227.98")
+    assert billable_amount(Decimal("29.80"), True, Decimal("0.32"), Decimal("0.12")) == Decimal("528.68")
+    assert billable_amount(Decimal("25.35"), False, Decimal("0.32"), Decimal("0.12")) == Decimal("299.82")
+
+
+def test_final_assignment_follows_unassign():
+    events = [
+        {"type": "ASSIGNED", "worker_id": "W-1", "fill_type": "STANDARD"},
+        {"type": "UNASSIGNED", "worker_id": "W-1"},
+        {"type": "ASSIGNED", "worker_id": "W-2", "fill_type": "OT"},
+    ]
+    assert final_assignment(events) == ("W-2", "OT")
+    assert final_assignment(events[:2]) == (None, None)
+
+
+def test_aging_buckets():
+    assert [bucket(d) for d in (-5, 0, 1, 30, 31, 60, 61, 90, 91)] == [
+        "current", "current", "1_30", "1_30", "31_60", "31_60", "61_90", "61_90", "over_90"]
+
+
+def doc(t, no, amt, doc_d, due=None, apply_to=""):
+    return ArDoc("NBS", "C-1", "X", t, no, apply_to, doc_d, due, Decimal(amt))
+
+
+def test_ar_aging_applies_payments_and_ages_credit_memos_from_their_date():
+    as_of = date(2026, 10, 31)
+    docs = [
+        doc("INV", "A", "100.00", date(2026, 9, 30), date(2026, 10, 30)),
+        doc("PMT", "P1", "-60.00", date(2026, 10, 27), apply_to="A"),
+        doc("INV", "B", "50.00", date(2026, 8, 31), date(2026, 9, 30)),
+        doc("PMT", "P2", "-50.00", date(2026, 9, 28), apply_to="B"),
+        doc("CM", "C", "-10.00", date(2026, 10, 27)),
+        doc("INV", "D", "70.00", date(2026, 11, 2), date(2026, 12, 2)),  # after the as-of date
+    ]
+    totals, items = ar_aging(docs, as_of, ExceptionLog())
+    assert totals["1_30"] == Decimal("30.00")  # 40 open on A, 1 day late, plus the -10 credit memo, 4 days old
+    assert sum(totals.values()) == Decimal("30.00")
+    assert {i.doc.doc_no for i in items} == {"A", "C"}
