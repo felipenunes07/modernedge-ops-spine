@@ -1,5 +1,5 @@
 import { useState } from "react";
-import { KpiFigures, KpiRow } from "./api";
+import { kpiProof, KpiFigures, KpiRow } from "./api";
 import { Card, money, pct, type OpenRefs } from "./ui";
 import "./executive.css";
 
@@ -98,7 +98,7 @@ export function KpiTable({ rows, onOpen, onBuilding, compact = false }: {
             const { label, flagged, refs } = metricCell(row, key);
             const figure = <button className={`figure ${flagged ? "exec-exception" : ""}`}
               title={columns[key].definition} aria-label={`${row.building}, ${columns[key].label}, ${label}. View sources`}
-              onClick={() => onOpen(`${row.building} · ${columns[key].label} · ${label}`, refs)}>{label}</button>;
+              onClick={() => onOpen(`${row.building} · ${columns[key].label} · ${label}`, refs, kpiProof(row, key))}>{label}</button>;
             return <td className="r" key={key}>{compact && key === "revenue" && Number(row.figures.revenue) > 0 ?
               <span className="exec-revenue">{figure}<span className="exec-revenue-track" aria-hidden="true"><i style={{ width: `${Number(row.figures.revenue) / largestRevenue * 100}%` }}/></span></span>
               : figure}</td>;

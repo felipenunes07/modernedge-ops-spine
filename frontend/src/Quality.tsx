@@ -12,6 +12,15 @@ const SOURCE_GROUP = (s: string) =>
     : s.startsWith("hr_") || s.startsWith("personnel") || s.startsWith("labor_budget") ? "HR and budget"
     : s.endsWith(".pdf") ? "Contracts" : "Other";
 
+function WageFinding({ check }: { check: Tie }) {
+  if (check.exact || check.check !== "labor vs workforce") return null;
+  const delta = Number(check.diff), estimate = Number(check.right);
+  const percent = estimate ? ` (${(100 * Math.abs(delta / estimate)).toFixed(1)}%)` : "";
+  return <p className="small">{delta === 0 ? "GL wages match the scheduled wage estimate." :
+    <>GL wages are <strong>{money(Math.abs(delta))}{percent} {delta > 0 ? "above" : "below"}</strong> the scheduled wage estimate.</>}
+    {" "}{check.wage_variance?.summary ?? (!check.ok ? "The records do not establish a cause for this difference." : "")}</p>;
+}
+
 export function Quality({ run, onOpen }: { run: RunInfo | null; onOpen: OpenRefs }) {
   const ex = useLoad(api.exceptions);
   const kpis = useLoad(api.kpis);
@@ -35,6 +44,8 @@ export function Quality({ run, onOpen }: { run: RunInfo | null; onOpen: OpenRefs
           {first ? <>
             <button className="lead-value" onClick={() => setCheck(first)}>{money(Math.abs(Number(first.diff)))} <Icon name="arrow" size={18}/></button>
             <p><strong translate="no">{first.scope}</strong> · {first.check}</p>
+            <WageFinding check={first} />
+            {first.wage_variance && <SourcesLink title={first.scope+" · transfer evidence"} refs={first.wage_variance.transfers.flatMap(t => t.refs)} onOpen={onOpen} label="Inspect transfer evidence" />}
             <span className="check-rule">{first.exact ? "Must tie to the cent" : "5% tolerance on estimated wages"}</span>
           </> : <><div className="lead-value">{ties.length ? ties.length : "—"}</div>
             <p>{ties.length ? "All reported checks passed." : "No reconciliation results available."}</p></>}
@@ -114,6 +125,17 @@ export function Quality({ run, onOpen }: { run: RunInfo | null; onOpen: OpenRefs
       {check && <Drawer onClose={()=>setCheck(null)} head={<><div className="eyebrow">Reconciliation detail</div><h2>{check.check} · {check.scope}</h2></>}>
         <div className="stack"><div className="recon-pair"><section><small>{check.left_label}</small><strong>{money(check.left)}</strong></section><section><small>{check.right_label}</small><strong>{money(check.right)}</strong></section></div>
           <dl className="investigation-fields"><dt>Reported difference</dt><dd>{money(check.diff)}</dd><dt>Acceptance rule</dt><dd>{check.exact ? "Amounts match to the cent" : "Within 5% of source total"}</dd><dt>Result</dt><dd>{check.ok ? "Passed" : "Outside tolerance"}</dd></dl>
+          <WageFinding check={check}/>
+          {check.wage_variance && <section className="stack">
+            <h3>Approved transfers</h3>
+            {check.wage_variance.transfers.map(t => <div key={JSON.stringify(t.refs)}>
+              <p><b translate="no">{t.origin}</b> → <b translate="no">{t.destination}</b> · effective <time dateTime={t.effective}>{t.effective}</time></p>
+              <p className="small">{t.origin} was {money(t.origin_difference)} above its scheduled estimate. {t.destination} was {money(Math.abs(Number(t.destination_difference)))} below.</p>
+              <SourcesLink title={t.origin+" → "+t.destination+" · "+t.effective} refs={t.refs} onOpen={onOpen} label="Inspect transfer and roster"/>
+            </div>)}
+            <p className="small muted">The GL records weekly department totals. Confirming the employee’s posting would require the payroll allocation detail. Reported labor cost follows the GL.</p>
+            <SourcesLink title={check.scope+" · weekly wages in both departments"} refs={check.wage_variance.ledger_refs} onOpen={onOpen} label="Compare weekly ledger records"/>
+          </section>}
           <SourcesLink title={check.check+" · "+check.scope} refs={check.refs} onOpen={onOpen} label="Inspect contributing records"/>
         </div>
       </Drawer>}

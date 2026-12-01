@@ -1,5 +1,5 @@
 import { useState } from "react";
-import { KpiRow } from "./api";
+import { kpiProof, KpiRow } from "./api";
 import { Card, Icon, money, OpenRefs, pct } from "./ui";
 
 const measures = {
@@ -62,7 +62,7 @@ export function Comparison({ rows, onOpen, onBuilding }: { rows: KpiRow[]; onOpe
           {low < 0 && <i className="zero" style={{left: `${zero}%`}}/>}
           {!missing && <i className={value < 0 ? "negative" : i === 0 ? "leading" : ""} style={{left: `${zero + Math.min(0, value) / span * 100}%`, width: `${Math.abs(value) / span * 100}%`}}/>}
         </div>
-        <button className="compare-value" aria-label={`${r.building}, ${spec.label}, ${label}. View sources`} onClick={() => onOpen(`${r.building} · ${spec.label} · ${label}`, refs)}>{label}<Icon name="link" size={12}/></button>
+        <button className="compare-value" aria-label={`${r.building}, ${spec.label}, ${label}. View sources`} onClick={() => onOpen(`${r.building} · ${spec.label} · ${label}`, refs, kpiProof(r, measure))}>{label}<Icon name="link" size={12}/></button>
       </div>;
     })}
     {!rows.length && <p className="empty">No buildings in this service period.</p>}

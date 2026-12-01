@@ -83,7 +83,8 @@ function CaseResult({ data, onOpen }: { data: JourneyData; onOpen: OpenRefs }) {
   if (value == null) return null;
   const ref = c.invoice_ref ? {source:"invoice_line", ref:c.invoice_ref} : {source:"dispatch_posting", ref:c.posting_id};
   return <button className={"case-outcome" + (c.invoice_ref ? "" : " is-open")}
-    onClick={() => onOpen((c.invoice_ref ? "Invoice line · " : "Unbilled posting · ") + ref.ref, [ref])}>
+    onClick={() => onOpen((c.invoice_ref ? "Invoice line · " : "Unbilled posting · ") + ref.ref, [ref],
+      !c.invoice_ref ? {kind:"coverage", amount:value} : undefined)}>
     <small>{c.invoice_ref ? "Invoiced coverage" : "Awaiting invoice"} <Icon name="link" size={11}/></small>
     <strong>{money(value)}</strong>
   </button>;

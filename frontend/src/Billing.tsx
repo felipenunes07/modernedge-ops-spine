@@ -1,31 +1,20 @@
 import { useState } from "react";
+import { CoverageCalculation } from "./FinancialExplanation";
 import { api, Coverage } from "./api";
 import { Badge, Card, Drawer, Icon, money, OpenRefs, PageHead, Person, SourcesLink, hhmm, shortDate } from "./ui";
 import { Loadable, useLoad } from "./useLoad";
 
 function NoteDrawer({ c, onClose, onOpen }: { c: Coverage; onClose: () => void; onOpen: OpenRefs }) {
-  const ot = c.fill_type === "OT";
-  const base = c.base_rate, burden = c.burden;
-  const wages = base === null ? null : 8 * base * (ot ? 1.5 : 1);
-  const loaded = wages === null || burden === null ? null : wages * (1 + burden);
-  const markup = loaded !== null && loaded !== 0 && c.billable !== null ? c.billable / loaded - 1 : null;
   const amount = (value: number | null) => value === null ? "Unavailable" : money(value);
   return (
-    <Drawer onClose={onClose} head={<><div className="eyebrow">Backup note</div><h2>{c.posting_id} Â· {c.building}</h2></>}>
+    <Drawer onClose={onClose} head={<><div className="eyebrow">Backup note</div><h2>{c.posting_id} · {c.building}</h2></>}>
       <div className="stack">
         <div className="recon-pair"><section><small>Contract calculation</small><strong>{amount(c.billable)}</strong><span translate="no">{c.posting_id}</span></section>
           <section><small>Matched invoice line</small><strong>{c.invoice_ref ? amount(c.invoiced_amount) : "Unbilled"}</strong><span translate="no">{c.invoice_ref ?? "No matching line"}</span></section>
         </div>
         {c.invoice_ref && c.billable !== null && c.invoiced_amount !== null && <p className="recon-delta">Invoice less contract <b>{money(c.invoiced_amount-c.billable)}</b></p>}
-        <Card title="How the amount is built" sub="8 h x base rate x OT multiplier x (1 + burden) x (1 + markup), rounded to the cent" actions={<SourcesLink title={c.building + " · coverage terms"} label="Contract" refs={[{source:"contract", ref:c.building}]} onOpen={onOpen} />}>
-          <table className="t">
-            <tbody>
-              <tr><td>Base rate of {c.covering_name}</td><td className="r">{amount(base)} / h</td></tr>
-              <tr><td>8 hours{ot ? " on overtime (x 1.5)" : ""}</td><td className="r">{amount(wages)}</td></tr>
-              <tr><td>Labor burden {burden === null ? "unavailable" : (burden * 100).toFixed(0)+"%"}</td><td className="r">{amount(loaded)}</td></tr>
-              <tr><td>Cost-plus markup {markup === null ? "unavailable" : (markup * 100).toFixed(1)+"%"}</td><td className="r strong">{amount(c.billable)}</td></tr>
-            </tbody>
-          </table>
+        <Card title="How the amount is built" sub="Contract inputs for the service date. The final charge rounds to cents.">
+          <CoverageCalculation row={c} onOpen={onOpen}/>
         </Card>
         {c.backup_note ? <pre className="note">{c.backup_note}</pre> : <p className="muted">No note for this shift.</p>}
         <SourcesLink title={c.posting_id} label={c.invoice_ref ? "Dispatch posting and invoice line" : "Dispatch posting"}
@@ -81,7 +70,7 @@ export function Billing({ onOpen, initialSite = "" }: { onOpen: OpenRefs; initia
             <div className="report-spread">
               <section className="report-lead">
                 <h2>Awaiting invoice</h2>
-                <button className="lead-value" onClick={() => onOpen("Coverage awaiting invoice", unbilled.map(r => ({source:"dispatch_posting",ref:r.posting_id})))}>{money(unbilledAmt)} <Icon name="link" size={15}/></button>
+                <button className="lead-value" onClick={() => onOpen("Coverage awaiting invoice", unbilled.map(r => ({source:"dispatch_posting",ref:r.posting_id})), {kind:"coverage", amount:unbilledAmt})}>{money(unbilledAmt)} <Icon name="link" size={15}/></button>
                 <p>{unbilled.length} of {rows.length} billable shifts have no matching invoice line.</p>
                 <div className="balance-foot">
                   <button onClick={() => onOpen("Contract value of billable shifts", rows.map(r => ({source:"dispatch_posting",ref:r.posting_id})))}><small>Contract value</small><strong>{rows.some(r => r.billable === null) ? "Incomplete" : money(total)}</strong></button>
@@ -119,9 +108,9 @@ export function Billing({ onOpen, initialSite = "" }: { onOpen: OpenRefs; initia
                       const diff = r.invoice_ref && r.invoiced_amount !== null && r.billable !== null && Number(r.invoiced_amount) !== Number(r.billable);
                       return (
                         <tr key={r.posting_id} className="clickable" onClick={() => setNote(r)}>
-                          <td className="nowrap"><div className="strong">{shortDate(r.date)}</div><div className="xs muted">{r.shift === "D" ? "Day" : "Night"} Â· <span className="mono">{r.posting_id}</span></div></td>
+                          <td className="nowrap"><div className="strong">{shortDate(r.date)}</div><div className="xs muted">{r.shift === "D" ? "Day" : "Night"} · <span className="mono">{r.posting_id}</span></div></td>
                           <td className="small" translate="no">{r.building}</td>
-                          <td><Person name={r.covering_name} sub={`${r.fill_type === "OT" ? "Overtime" : "Replacement"}${r.position ? ` for a ${r.position}` : ""}${r.reason === "VACATION" ? " Â· vacation" : ""}`} /></td>
+                          <td><Person name={r.covering_name} sub={`${r.fill_type === "OT" ? "Overtime" : "Replacement"}${r.position ? ` for a ${r.position}` : ""}${r.reason === "VACATION" ? " · vacation" : ""}`} /></td>
                           <td className="r tnum small">{hhmm(r.on_site_in) || "?"} to {hhmm(r.on_site_out) || "?"}</td>
                           <td className="r tnum strong">{r.billable === null ? "Unavailable" : money(r.billable)}</td>
                           <td>{r.invoice_ref ? <><Badge tone={diff ? "warn" : "good"} icon={diff ? "alert" : "check"}>{r.invoice_ref}</Badge>{diff && <div className="xs warn">billed {money(r.invoiced_amount)}</div>}</> : <Badge tone="crit" icon="alert">unbilled</Badge>}</td>

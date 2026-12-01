@@ -11,11 +11,13 @@ from psycopg.rows import dict_row
 from pydantic import BaseModel
 
 from . import chat
+from .coverage import stored_calculation
 from .absence_rules import elapsed
 from .clients import PayrollClient
 from .config import Settings
 from .payroll_writer import Audit, PayrollWriter, Submission, absence_key
 from .store import Store
+from .wage_variance import explain_wage_checks
 
 settings = Settings()
 store = Store(settings.database_url)
@@ -43,7 +45,8 @@ def run_info():
     runs = q("SELECT id, finished_at, period, summary FROM run ORDER BY id DESC LIMIT 1")
     if not runs:
         raise HTTPException(404, "no run stored yet")
-    return {**runs[0], "ties": [t["data"] for t in q("SELECT data FROM tie ORDER BY id")]}
+    ties = [t["data"] for t in q("SELECT data FROM tie ORDER BY id")]
+    return {**runs[0], "ties": explain_wage_checks(ties, runs[0]["period"], q)}
 
 
 @app.get("/api/kpis")
@@ -211,8 +214,13 @@ def exceptions():
 
 @app.get("/api/coverage")
 def coverage(building: str | None = None):
-    sql = "SELECT * FROM coverage" + (" WHERE building = %s" if building else "") + " ORDER BY date, posting_id"
-    return q(sql, [building] if building else [])
+    sql = """SELECT c.*, s.data AS stored_terms FROM coverage c
+             LEFT JOIN source_record s ON s.source = 'contract' AND s.ref = c.building"""
+    sql += (" WHERE c.building = %s" if building else "") + " ORDER BY c.date, c.posting_id"
+    rows = q(sql, [building] if building else [])
+    for row in rows:
+        row["calculation"] = stored_calculation(row, row.pop("stored_terms"))
+    return rows
 
 
 class Question(BaseModel):

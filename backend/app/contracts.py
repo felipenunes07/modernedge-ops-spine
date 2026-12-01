@@ -38,6 +38,14 @@ class PostChange:
     source: str
 
 
+def markup_terms(base: Decimal | None, source: str, changes: list[tuple[date, Decimal, str]],
+                 on: date) -> tuple[Decimal | None, str]:
+    for effective, rate, document in sorted(changes):
+        if effective <= on:
+            base, source = rate, document
+    return base, source
+
+
 @dataclass
 class BuildingTerms:
     name: str
@@ -55,11 +63,7 @@ class BuildingTerms:
     markup_changes: list[tuple[date, Decimal, str]] = field(default_factory=list)
 
     def markup_on(self, on: date) -> Decimal | None:
-        markup = self.markup
-        for eff, value, _ in sorted(self.markup_changes):
-            if eff <= on:
-                markup = value
-        return markup
+        return markup_terms(self.markup, self.source, self.markup_changes, on)[0]
 
     def posts_on(self, on: date) -> tuple[int, int]:
         day, night = self.day_posts, self.night_posts

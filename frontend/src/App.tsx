@@ -2,7 +2,7 @@ import { Loadable, useLoad } from "./useLoad";
 import { WorkspaceSearch } from "./WorkspaceSearch";
 import { useEffect, useState } from "react";
 import { Absences, AbsenceFilter } from "./Absences";
-import { api, Ref } from "./api";
+import { api, FinancialProof, Ref } from "./api";
 import { Billing } from "./Billing";
 import { Buildings } from "./Buildings";
 import { Chat } from "./Chat";
@@ -56,7 +56,7 @@ export default function App() {
   const [route, setRoute] = useState<Route>(() => parse(location.hash));
   const runState = useLoad(api.run);
   const run = runState.data;
-  const [panel, setPanel] = useState<{ title: string; refs: Ref[] } | null>(null);
+  const [panel, setPanel] = useState<{ title: string; refs: Ref[]; proof?: FinancialProof } | null>(null);
   const [journey, setJourney] = useState<number | null>(null);
   const theme = useTheme();
   const [searching,setSearching] = useState(false);
@@ -77,7 +77,7 @@ export default function App() {
     return () => window.removeEventListener("hashchange", on);
   }, []);
 
-  const open = (title: string, refs: Ref[]) => setPanel({ title, refs: [...new Map(refs.map(r => [JSON.stringify([r.source, r.ref]), r])).values()] });
+  const open = (title: string, refs: Ref[], proof?: FinancialProof) => setPanel({ title, proof, refs: [...new Map(refs.map(r => [JSON.stringify([r.source, r.ref]), r])).values()] });
   const go = {
     building: (name: string) => { location.hash = href("buildings", name); },
     absences: (f: AbsenceFilter) => { location.hash = href("absences", f.building || f.date || f.code ? [f.building ?? "", f.date ?? "", f.code ?? ""].join("|") : undefined); },
@@ -120,7 +120,7 @@ export default function App() {
         </nav>
         <div className="side-foot">
           {run && <a className="period-status" href={href("quality")}><span>Reporting period</span><strong>{new Date(run.period+"-15T12:00").toLocaleDateString("en-US",{month:"long",year:"numeric"})}</strong>
-            <small><i/>{run.summary.payroll_mode === "dry-run" ? "Payroll simulation" : `Payroll Â· ${run.summary.payroll_mode}`}</small></a>}
+            <small><i/>{run.summary.payroll_mode === "dry-run" ? "Payroll simulation" : `Payroll · ${run.summary.payroll_mode}`}</small></a>}
           <button className="btn ghost sm" onClick={theme.toggle}><Icon name={theme.dark ? "sun" : "moon"} size={14} />{theme.dark ? "Light theme" : "Dark theme"}</button>
         </div>
       </aside>
@@ -154,7 +154,7 @@ export default function App() {
 
       {searching && <WorkspaceSearch pages={NAV} onClose={()=>setSearching(false)} onBuilding={go.building} onJourney={go.journey} onOpen={open}/>}
       {journey !== null && <Journey id={journey} onClose={() => setJourney(null)} onOpen={open} />}
-      {panel && <SourcePanel title={panel.title} refs={panel.refs} onClose={() => setPanel(null)} />}
+      {panel && <SourcePanel title={panel.title} refs={panel.refs} proof={panel.proof} onClose={() => setPanel(null)} />}
     </div>
   );
 }

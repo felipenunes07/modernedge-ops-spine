@@ -5,6 +5,7 @@ Use a reporting period with at least one billable coverage posting and a buildin
 The script reads records and never posts a payroll decision or calls a model.
 """
 import argparse
+import re
 from decimal import Decimal
 from pathlib import Path
 from urllib.parse import urlparse
@@ -52,8 +53,14 @@ def check(base, channel, screenshots=None):
         expect(page.get_by_role("dialog")).to_contain_text(money(target["billable"]))
         expect(page.get_by_role("dialog")).to_contain_text(target["invoice_ref"] or "Unbilled")
         snapshot("billing-detail")
-        page.get_by_role("button", name="Contract", exact=True).click()
-        expect(page.locator(".source-toggle").filter(has_text=building)).to_be_visible()
+        if target["calculation"]["computed"] is not None:
+            expect(page.locator(".financial-calculation .financial-equation")).to_contain_text(money(target["calculation"]["computed"]))
+        page.get_by_role("button", name="Service-date contract terms", exact=True).click()
+        source_ids = page.locator(".source-toggle b.mono")
+        expect(source_ids.filter(has_text=re.compile("^" + re.escape(building) + "$"))).to_be_visible()
+        document = target["calculation"].get("document")
+        if document:
+            expect(source_ids.filter(has_text=re.compile("^" + re.escape(document) + "$"))).to_be_visible()
         page.keyboard.press("Escape")
         expect(page.get_by_role("dialog")).to_have_count(1)
         page.get_by_role("button", name="Dispatch posting", exact=False).click()

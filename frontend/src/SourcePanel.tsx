@@ -1,5 +1,6 @@
 import { KeyboardEvent, useEffect, useMemo, useState } from "react";
-import { api, Ref, SourceRecord } from "./api";
+import { FinancialExplanation } from "./FinancialExplanation";
+import { api, FinancialProof, Ref, SourceRecord } from "./api";
 import { Drawer, Icon, money } from "./ui";
 import "./evidence.css";
 
@@ -73,10 +74,11 @@ function navigateRows(event: KeyboardEvent<HTMLDivElement>) {
   rows[next]?.focus();
 }
 
-export function SourcePanel({ title, refs, onClose }: { title: string; refs: Ref[]; onClose: () => void }) {
+export function SourcePanel({ title, refs, proof, onClose }: { title: string; refs: Ref[]; proof?: FinancialProof; onClose: () => void }) {
   const requested = useMemo(() => [...new Map(refs.map(ref => [recordKey(ref), ref])).values()]
     .sort((a, b) => sourceLabel(a.source).localeCompare(sourceLabel(b.source)) || a.ref.localeCompare(b.ref, undefined, { numeric: true })), [refs]);
   const [records, setRecords] = useState<Map<string, SourceRecord> | null>(null);
+  const [support, setSupport] = useState<{ title: string; refs: Ref[] } | null>(null);
   const [error, setError] = useState("");
   const [attempt, setAttempt] = useState(0);
   const [open, setOpen] = useState("");
@@ -118,6 +120,7 @@ export function SourcePanel({ title, refs, onClose }: { title: string; refs: Ref
     <div className="eyebrow">Source evidence</div><h2 className="source-origin">{title}</h2>
     <div className="small muted">{requested.length} source record{requested.length === 1 ? "" : "s"}</div>
   </>}>
+    {proof && <FinancialExplanation proof={proof} refs={requested} onOpen={(name, links) => setSupport({title:name,refs:links})}/>}
     {error ? <div className="card load-error" role="alert"><strong>Could not load the records.</strong>
       <span className="muted">{error}</span><button className="btn ghost sm" onClick={() => setAttempt(value => value + 1)}>Retry</button></div>
     : !records ? <p className="small muted" role="status">Loading source records…</p>
@@ -153,5 +156,6 @@ export function SourcePanel({ title, refs, onClose }: { title: string; refs: Ref
       </div>
       {visible.length < matches.length && <button className="btn ghost sm" onClick={() => setLimit(value => value + PAGE_SIZE)}>Show {Math.min(PAGE_SIZE, matches.length - visible.length)} more records</button>}
     </div>}
+    {support && <SourcePanel title={support.title} refs={support.refs} onClose={() => setSupport(null)}/>}
   </Drawer>;
 }

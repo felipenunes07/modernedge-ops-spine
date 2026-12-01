@@ -1,8 +1,8 @@
 import { useState } from "react";
-import { Absence, Ref } from "./api";
+import { Absence, FinancialProof, Ref } from "./api";
 import { Icon, OpenRefs, PAID, shortDate } from "./ui";
 
-export type HeroStat = { label: string; value: string; sub: string; tone?: "crit" | "warn" | "good"; refs: Ref[]; title: string };
+export type HeroStat = { label: string; value: string; sub: string; tone?: "crit" | "warn" | "good"; refs: Ref[]; proof?: FinancialProof; title: string };
 
 export function PortfolioHeader({ month, buildings, clients, stats, onOpen }: { month: string; buildings: number; clients: number; stats: HeroStat[]; onOpen: OpenRefs }) {
   return <>
@@ -12,7 +12,7 @@ export function PortfolioHeader({ month, buildings, clients, stats, onOpen }: { 
       <p>{buildings} buildings <i /> {clients} clients</p>
     </header>
     <div className="portfolio-metrics">
-      {stats.map((s) => <button key={s.label} className={`portfolio-metric ${s.tone ?? ""}`} onClick={() => onOpen(s.title, s.refs)} title={`View sources for ${s.label}`}>
+      {stats.map((s) => <button key={s.label} className={`portfolio-metric ${s.tone ?? ""}`} onClick={() => onOpen(s.title, s.refs, s.proof)} title={`View sources for ${s.label}`}>
         <span className="metric-top">{s.label}<span className="source-icon"><Icon name="link" size={13}/></span></span>
         <strong>{s.value}</strong><small>{s.sub}</small>
       </button>)}

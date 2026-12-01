@@ -1,5 +1,5 @@
 import { Fragment, useEffect, useMemo, useRef, useState } from "react";
-import { api, DaySummary, KpiRow, RosterRow, ShiftView } from "./api";
+import { api, DaySummary, kpiProof, KpiRow, RosterRow, ShiftView } from "./api";
 import { Badge, Card, Code, Icon, money, money0, OpenRefs, pct, Person, SourcesLink, Tone, hhmm, shortDate } from "./ui";
 import "./buildings.css";
 import "./executive.css";
@@ -30,7 +30,7 @@ function BuildingLedger({ k, onOpen }: { k: KpiRow; onOpen: OpenRefs }) {
   ];
   return <section className="ops-panel"><h2>Monthly figures</h2>
     <div className="ledger-rows">{metrics.map(([label, value, key]) => <button key={key} onClick={() => onOpen(
-      `${k.building} · ${label}`, key === "callout_shifts" ? [...(k.refs[key] ?? []), ...(k.refs.scheduled_shifts ?? [])] : k.refs[key] ?? []
+      `${k.building} · ${label}`, key === "callout_shifts" ? [...(k.refs[key] ?? []), ...(k.refs.scheduled_shifts ?? [])] : k.refs[key] ?? [], kpiProof(k, key)
     )}><span>{label}</span><strong>{value}</strong><Icon name="link" size={12}/></button>)}</div>
   </section>;
 }
@@ -41,7 +41,7 @@ function BuildingDirectory({ rows, current, select, onOpen }: { rows: KpiRow[]; 
       <tbody>{rows.map(r => <tr key={r.building} className={r.building === current ? "selected" : ""}>
         <td><button translate="no" aria-pressed={r.building === current} onClick={() => select(r.building)}>{r.building}</button></td>
         <td><button className={r.figures.headcount_variance < 0 ? "deficit" : ""} aria-label={`${r.building} staffing records`} onClick={() => onOpen(`${r.building} · staffing`, r.refs.headcount_variance ?? [])}>{r.figures.active_headcount} / {r.figures.contracted_headcount}</button></td>
-        <td><button aria-label={`${r.building} unbilled coverage records`} onClick={() => onOpen(`${r.building} · unbilled coverage`, r.refs.unbilled_coverage_dollars ?? [])}>{money(r.figures.unbilled_coverage_dollars)}</button></td>
+        <td><button aria-label={`${r.building} unbilled coverage records`} onClick={() => onOpen(`${r.building} · unbilled coverage`, r.refs.unbilled_coverage_dollars ?? [], kpiProof(r, "unbilled_coverage_dollars"))}>{money(r.figures.unbilled_coverage_dollars)}</button></td>
       </tr>)}</tbody>
     </table>
     <p className="table-note">Roster shows active employees / contracted posts.</p>

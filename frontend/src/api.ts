@@ -1,5 +1,9 @@
 export type Ref = { source: string; ref: string };
 
+export type FinancialProof =
+  | { kind: "coverage"; amount: string | number }
+  | { kind: "margin"; revenue: string | number; labor: string | number; pooled?: boolean };
+
 export type KpiFigures = {
   building: string;
   contracted_headcount: number;
@@ -27,6 +31,15 @@ export type KpiRow = {
   refs: Partial<Record<keyof KpiFigures, Ref[]>>;
 };
 
+export function kpiProof(row: KpiRow, key: keyof KpiFigures): FinancialProof | undefined {
+  if (key === "gross_margin" || key === "gross_margin_pct") {
+    return { kind: "margin", revenue: row.figures.revenue, labor: row.figures.labor_cost };
+  }
+  if (key === "unbilled_coverage_dollars" || key === "unbilled_coverage_count") {
+    return { kind: "coverage", amount: row.figures.unbilled_coverage_dollars };
+  }
+}
+
 export type Tie = {
   check: string;
   scope: string;
@@ -38,6 +51,11 @@ export type Tie = {
   exact: boolean;
   ok: boolean;
   refs: Ref[];
+  wage_variance?: {
+    summary: string;
+    transfers: { origin: string; destination: string; effective: string; origin_difference: string; destination_difference: string; refs: Ref[] }[];
+    ledger_refs: Ref[];
+  };
 };
 
 export type ArBucket = { bucket: string; open_amount: number; refs: Ref[] };
@@ -62,6 +80,7 @@ export type Coverage = {
   on_site_in: string | null;
   on_site_out: string | null;
   backup_note: string | null;
+  calculation?: { hours: string; multiplier: string | null; markup: string | null; document: string | null; computed: string | null };
 };
 
 export type RunInfo = {

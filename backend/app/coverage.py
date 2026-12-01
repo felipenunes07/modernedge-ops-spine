@@ -3,10 +3,10 @@
 import re
 from dataclasses import dataclass, field
 from datetime import date, datetime, time, timedelta
-from decimal import ROUND_HALF_UP, Decimal
+from decimal import InvalidOperation, ROUND_HALF_UP, Decimal
 
 from .attendance import DISPATCH_SHIFT, SHIFT_TIMES, on_site
-from .contracts import WageSchedule
+from .contracts import WageSchedule, markup_terms
 from .exceptions import ExceptionLog
 from .finance_reports import InvoiceLine
 from .names import match_building, name_score
@@ -30,6 +30,31 @@ def billable_amount(rate: Decimal, overtime: bool, burden: Decimal, markup: Deci
     """8 h x base rate x (1.5 if overtime) x (1 + burden) x (1 + markup), rounded to the cent."""
     mult = OT_MULTIPLIER if overtime else Decimal(1)
     return cents(HOURS * rate * mult * (1 + burden) * (1 + markup))
+
+
+def stored_calculation(row: dict, terms: dict | None) -> dict:
+    """Reconcile a stored shift to the agreement in force on its service date."""
+    overtime = row.get("fill_type") == "OT"
+    factor = (OT_MULTIPLIER if overtime else Decimal(1)) if row.get("fill_type") else None
+    result = {"hours": str(HOURS), "multiplier": str(factor) if factor is not None else None,
+              "markup": None, "document": None, "computed": None}
+    if not isinstance(terms, dict) or terms.get("coverage_billable") is not True or not isinstance(row.get("date"), date):
+        return result
+    try:
+        changes = [(date.fromisoformat(eff), Decimal(str(rate)), doc)
+                   for eff, rate, doc in terms.get("markup_changes", [])]
+        base = Decimal(str(terms["markup"])) if terms.get("markup") is not None else None
+        rate, document = markup_terms(base, terms.get("source"), changes, row["date"])
+        if rate is None or not rate.is_finite():
+            return result
+        result.update(markup=str(rate), document=document)
+        if factor is not None and row.get("base_rate") is not None and row.get("burden") is not None:
+            wage, burden = Decimal(str(row["base_rate"])), Decimal(str(row["burden"]))
+            if wage.is_finite() and burden.is_finite():
+                result["computed"] = str(billable_amount(wage, overtime, burden, rate))
+    except (InvalidOperation, KeyError, TypeError, ValueError):
+        pass  # Keep the stored amount and any verified inputs from an incomplete legacy record.
+    return result
 
 
 @dataclass

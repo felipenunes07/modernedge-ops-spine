@@ -1,5 +1,5 @@
 import { useState, type ReactNode } from "react";
-import { Absence, ArBucket, api, KpiRow, Ref, RunInfo } from "./api";
+import { Absence, ArBucket, api, FinancialProof, kpiProof, KpiRow, Ref, RunInfo } from "./api";
 import { payrollOutcome } from "./Absences";
 import { Comparison } from "./Comparison";
 import { KpiTable } from "./KpiTable";
@@ -10,7 +10,7 @@ import { Loadable, useLoad } from "./useLoad";
 
 type Nav = { building: (name: string) => void; absences: (filter: { building?: string; date?: string; code?: string }) => void; journey: (id: number) => void };
 type PortfolioNav = Nav & { billing: (building?: string) => void; review: () => void; quality: () => void };
-type Alert = { tone: "crit" | "warn" | "info"; title: string; sub: string; refs: Ref[]; destination?: { page: "buildings" | "billing"; building: string } | { page: "review" | "quality" } };
+type Alert = { tone: "crit" | "warn" | "info"; title: string; sub: string; refs: Ref[]; proof?: FinancialProof; destination?: { page: "buildings" | "billing"; building: string } | { page: "review" | "quality" } };
 
 const n = (v: string | number) => Number(v);
 const BUCKET_LABEL: Record<string, string> = { current: "Not yet due", "1_30": "1 to 30 days", "31_60": "31 to 60 days", "61_90": "61 to 90 days", over_90: "Over 90 days" };
@@ -19,12 +19,12 @@ function buildAlerts(rows: KpiRow[], ar: ArBucket[], run: RunInfo | null, record
   const out: Alert[] = [];
   for (const r of rows) {
     const f = r.figures;
-    if (f.unbilled_coverage_count > 0) out.push({ tone: "crit", title: `${money(f.unbilled_coverage_dollars)} in unbilled coverage`, sub: `${r.building}: ${f.unbilled_coverage_count} covered shift${f.unbilled_coverage_count > 1 ? "s" : ""} without a matched invoice`, destination: { page: "billing", building: r.building }, refs: r.refs.unbilled_coverage_count ?? [] });
+    if (f.unbilled_coverage_count > 0) out.push({ tone: "crit", title: `${money(f.unbilled_coverage_dollars)} in unbilled coverage`, sub: `${r.building}: ${f.unbilled_coverage_count} covered shift${f.unbilled_coverage_count > 1 ? "s" : ""} without a matched invoice`, destination: { page: "billing", building: r.building }, refs: r.refs.unbilled_coverage_count ?? [], proof: kpiProof(r, "unbilled_coverage_dollars") });
     if (f.headcount_variance < 0) out.push({ tone: "crit", title: `${r.building} is short ${-f.headcount_variance} post${f.headcount_variance < -1 ? "s" : ""}`, sub: `${f.active_headcount} permanent staff against ${f.contracted_headcount} contracted posts`, destination: { page: "buildings", building: r.building }, refs: r.refs.headcount_variance ?? [] });
     if (r.refs.fill_rate?.length && n(f.fill_rate) < 0.8) out.push({ tone: "warn", title: `${r.building} left ${pct(1 - n(f.fill_rate), 0)} of open shifts unfilled`, sub: `Fill rate ${pct(f.fill_rate)} on dispatch postings`, destination: { page: "buildings", building: r.building }, refs: r.refs.fill_rate ?? [] });
-    if (f.gross_margin_pct !== "" && n(f.revenue) !== 0 && n(f.gross_margin_pct) < 0.05) out.push({ tone: "warn", title: `${r.building} earns a ${pct(f.gross_margin_pct)} gross margin`, sub: `${money0(f.revenue)} revenue against ${money0(f.labor_cost)} labor`, destination: { page: "buildings", building: r.building }, refs: r.refs.gross_margin ?? [] });
+    if (f.gross_margin_pct !== "" && n(f.revenue) !== 0 && n(f.gross_margin_pct) < 0.05) out.push({ tone: "warn", title: `${r.building} earns a ${pct(f.gross_margin_pct)} gross margin`, sub: `${money0(f.revenue)} revenue against ${money0(f.labor_cost)} labor`, destination: { page: "buildings", building: r.building }, refs: r.refs.gross_margin ?? [], proof: kpiProof(r, "gross_margin") });
   }
-  for (const t of run?.ties ?? []) if (!t.ok) out.push({ tone: t.exact ? "crit" : "warn", title: `${t.scope} · ${t.check} differs by ${money(Math.abs(n(t.diff)))}`, sub: `${t.left_label} ${money0(t.left)} vs ${t.right_label} ${money0(t.right)}`, destination: { page: "quality" }, refs: t.refs ?? [] });
+  for (const t of run?.ties ?? []) if (!t.ok) out.push({ tone: t.exact ? "crit" : "warn", title: `${t.scope} · ${t.check} differs by ${money(Math.abs(n(t.diff)))}`, sub: t.wage_variance?.summary ?? `${t.left_label} ${money0(t.left)} vs ${t.right_label} ${money0(t.right)}`, destination: { page: "quality" }, refs: [...(t.wage_variance?.transfers.flatMap(move => move.refs) ?? []), ...(t.refs ?? [])] });
   const over90 = ar.find((b) => b.bucket === "over_90");
   if (over90 && over90.open_amount > 0) out.push({ tone: "warn", title: `${money(over90.open_amount)} receivable over 90 days`, sub: "Oldest open invoices across both legal entities", refs: over90.refs ?? [] });
   const waiting = records?.filter(a => ["held", "deciding"].includes(payrollOutcome(a).key));
@@ -56,7 +56,7 @@ function MoneyFlow({ rows, onOpen, go }: { rows: KpiRow[]; onOpen: OpenRefs; go:
             <span>{raw === "" ? "Pending" : money0(raw)}</span>
           </button>;
         })}</div>
-        <button className="figure exec-gross-profit" onClick={() => onOpen(`${row.building} · gross profit`, row.refs.gross_margin ?? [])}>
+        <button className="figure exec-gross-profit" onClick={() => onOpen(`${row.building} · gross profit`, row.refs.gross_margin ?? [], kpiProof(row, "gross_margin"))}>
           {f.gross_margin === "" ? "Pending" : money(f.gross_margin)}
           <small>{f.gross_margin_pct === "" ? "Shared department" : n(f.revenue) ? `${pct(f.gross_margin_pct)} margin` : "No revenue"}</small>
         </button>
@@ -84,7 +84,7 @@ function Attention({ alerts, onOpen, go }: { alerts: Alert[]; onOpen: OpenRefs; 
               }}>{a.title}<Icon name="arrow" size={12}/></button> : a.title}</div>
               <div className="alert-sub">{a.sub}</div>
             </div>
-            {a.refs.length > 0 ? <SourcesLink title={a.title} refs={a.refs} onOpen={onOpen} /> : null}
+            {a.refs.length > 0 ? <SourcesLink title={a.title} refs={a.refs} onOpen={(title, refs) => onOpen(title, refs, a.proof)} /> : null}
           </li>
         ))}
         {alerts.length === 0 && <li className="empty">Nothing needs attention.</li>}
@@ -228,9 +228,9 @@ export function Overview({ run, onOpen, go, slug }: { run: RunInfo | null; onOpe
         const overdue = pastDue.reduce((total, bucket) => total + bucket.open_amount, 0);
         const stats: HeroStat[] = [
           { label: "Revenue", value: money0(revenue), sub: "Invoiced for the service month", title: `Revenue ${money(revenue)}`, refs: refs("revenue") },
-          { label: "Gross margin", value: marginText, sub: sharedLabor && !laborTie ? "Shared ledger department" : `${money0(margin)} after ${money0(labor)} labor`, title: "Portfolio gross margin", refs: sharedLabor && laborTie ? [...refs("revenue"), ...laborTie.refs] : refs("gross_margin") },
+          { label: "Gross margin", value: marginText, sub: sharedLabor && !laborTie ? "Shared ledger department" : `${money0(margin)} after ${money0(labor)} labor`, title: "Portfolio gross margin", proof: { kind: "margin", revenue, labor: sharedLabor && !laborTie ? "" : labor, pooled: sharedLabor }, refs: sharedLabor && laborTie ? [...refs("revenue"), ...laborTie.refs] : refs("gross_margin") },
           { label: "Call-out rate", value: scheduled ? pct(callouts / scheduled) : "No shifts", sub: `${callouts} of ${scheduled} scheduled shifts`, title: "Call-outs / scheduled shifts", refs: [...refs("callout_shifts"), ...refs("scheduled_shifts")] },
-          { label: "Unbilled coverage", value: money0(unbilled), sub: `${unbilledN} covered shift${unbilledN === 1 ? "" : "s"} awaiting billing`, tone: unbilledN ? "warn" : undefined, title: `Unbilled coverage · ${money(unbilled)}`, refs: refs("unbilled_coverage_count") },
+          { label: "Unbilled coverage", value: money0(unbilled), sub: `${unbilledN} covered shift${unbilledN === 1 ? "" : "s"} awaiting billing`, tone: unbilledN ? "warn" : undefined, title: `Unbilled coverage · ${money(unbilled)}`, refs: refs("unbilled_coverage_count"), proof: { kind: "coverage", amount: unbilled } },
         ];
         return (
           <>
