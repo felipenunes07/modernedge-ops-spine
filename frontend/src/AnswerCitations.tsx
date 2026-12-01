@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useState } from "react";
-import { api, type Ref, type SourceRecord } from "./api";
+import { api, type CitedValue, type Ref, type SourceRecord } from "./api";
 import type { OpenRefs } from "./ui";
 
 const key = (r: Ref) => JSON.stringify([r.source,r.ref]);
@@ -8,7 +8,7 @@ const moneyFields = ["amount","open_amount","billable","invoiced_amount","overti
 
 // Only an explicit verified record ID establishes attribution. A dollar figure also
 // has to equal a stored monetary field on that record before it becomes a link.
-export function useCitations(refs: Ref[], onOpen: OpenRefs) {
+export function useCitations(refs: Ref[], onOpen: OpenRefs, values?:CitedValue[]) {
   const citations = useMemo(() => {
     const distinct = [...new Map(refs.map(r=>[key(r),r])).values()];
     const counts = new Map<string,number>();
@@ -44,12 +44,17 @@ export function useCitations(refs: Ref[], onOpen: OpenRefs) {
     const ids = Array.from(context.matchAll(citations.regex), match=>citations.terms.get(match[0])!);
     const scoped = [...new Map(ids.map(ref=>[key(ref),ref])).values()];
     const record = scoped.length === 1 ? scoped[0] : undefined;
-    const ranges = Array.from(text.matchAll(citations.regex), match=>({start:match.index!,end:match.index!+match[0].length,ref:citations.terms.get(match[0])!}));
+    const ranges = Array.from(text.matchAll(citations.regex), match=>({start:match.index!,end:match.index!+match[0].length,refs:[citations.terms.get(match[0])!]}));
+    for(const claim of values ?? []) {
+      if (claim.context!==context || !claim.text || !claim.refs.length || !claim.refs.every(ref=>citations.terms.has(ref.source+":"+ref.ref))) continue;
+      const start=text.indexOf(claim.text), end=start+claim.text.length;
+      if(start>=0 && !ranges.some(r=>start<r.end && end>r.start)) ranges.push({start,end,refs:claim.refs});
+    }
     if (record && !/[.!?]\s+[A-Z]/.test(context)) {
       for (const match of text.matchAll(/(?:-\$|\$-?)\s*\d[\d,]*(?:\.\d{1,2})?(?![\d.])/g)) {
         const value = Number(match[0].replace(/[$,\s]/g,"")), start=match.index!, end=start+match[0].length;
         if (amounts.get(key(record))?.has(Math.round(value*100)) && !ranges.some(r=>start<r.end && end>r.start))
-          ranges.push({start,end,ref:record});
+          ranges.push({start,end,refs:[record]});
       }
     }
     if (!ranges.length) return text;
@@ -57,8 +62,8 @@ export function useCitations(refs: Ref[], onOpen: OpenRefs) {
     for(const hit of ranges.sort((a,b)=>a.start-b.start)) {
       result.push(text.slice(cursor,hit.start));
       result.push(<button type="button" className="answer-inline-source" key={hit.start}
-        aria-label={"Inspect " + hit.ref.source + " " + hit.ref.ref + " for " + text.slice(hit.start,hit.end)}
-        onClick={()=>onOpen("Cited record · " + hit.ref.ref,[hit.ref])}>{text.slice(hit.start,hit.end)}</button>);
+        aria-label={"Inspect " + (hit.refs.length===1?hit.refs[0].source+" "+hit.refs[0].ref:hit.refs.length+" records") + " for " + text.slice(hit.start,hit.end)}
+        onClick={()=>onOpen(hit.refs.length===1?"Cited record · "+hit.refs[0].ref:"Contributing records · "+text.slice(hit.start,hit.end),hit.refs)}>{text.slice(hit.start,hit.end)}</button>);
       cursor=hit.end;
     }
     return [...result,text.slice(cursor)];

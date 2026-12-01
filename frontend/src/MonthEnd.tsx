@@ -1,4 +1,5 @@
 import { useRef, useState } from "react";
+import { ScreenScope } from "./useScreenScope";
 import { Card, money, OpenRefs, PageHead, SourcesLink } from "./ui";
 import { Loadable, useLoad } from "./useLoad";
 import type { Ref } from "./api";
@@ -44,6 +45,8 @@ export function MonthEnd({ onOpen }: {onOpen:OpenRefs}) {
     const open = data.items.filter(i=>i.state==="open").length;
     const shown=data.items.filter(i=>filter==="all" || i.state===filter);
     return <Card title="Close checklist" sub={`${open} open · ${data.items.length-open} follow-ups completed`}>
+      <ScreenScope section="month_close" fields={{ status: filter, visible_count: shown.length, open_count: open,
+        selected_item: shown.find(item => item.key === editing)?.key, period: data.period, snapshot_id: data.run_id }}/>
       <nav className="register-tabs" aria-label="Close checklist status">{["open","complete","all"].map(key=>
         <button key={key} aria-pressed={filter===key} onClick={()=>setFilter(key)}>{key==="open"?"Open":key==="complete"?"Completed":"All tasks"}</button>)}</nav>
       {error && <p role="alert">{error} <button className="link small" onClick={()=>{setEditing(null);setError("");state.reload();}}>Refresh checklist</button></p>}

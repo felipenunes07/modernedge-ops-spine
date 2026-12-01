@@ -1,7 +1,9 @@
 import type { ReactNode } from "react";
+import { useScreenScope, caseSelection } from "./useScreenScope";
 import { useState } from "react";
 import { Absence, Coverage, Ref, SourceRecord } from "./api";
 import { payrollOutcome, sourceName } from "./Absences";
+import { OvertimeWages } from "./FinancialExplanation";
 import { Badge, Code, CODE_LABEL, Drawer, hhmm, money, OpenRefs, Person, SourcesLink, shortDate } from "./ui";
 import { Loadable, useLoad } from "./useLoad";
 
@@ -84,6 +86,8 @@ function Step({ n, title, warn, refs, onOpen, children }: { n: number; title: st
 export function Journey({ id, onClose, onOpen }: { id: number; onClose: () => void; onOpen: OpenRefs }) {
   const state = useLoad(() => loadJourney(id), [id]);
   const a = state.data?.absence;
+  useScreenScope("journey", { ...caseSelection(a?.id === id ? a : undefined), case_id: id, tab: "Full history",
+    status: a?.id === id ? payrollOutcome(a).label : undefined });
   return <Drawer wide onClose={onClose} head={<>
     <div className="eyebrow">Absence journey · Case {id}</div>
     {a ? <Person name={a.employee_name} sub={[a.building, shortDate(a.date), a.shift].filter(Boolean).join(" · ")}/> : <h2>Absence details</h2>}
@@ -132,7 +136,7 @@ export function Journey({ id, onClose, onOpen }: { id: number; onClose: () => vo
           {!filled.length && <div className="small muted">No filled posting is linked to this absence.</div>}
           {filled.map(c => <div key={c.posting_id}>
             <div className="money-box">
-              {c.fill_type === "OT" && <div><div className="k">Overtime wages</div><div className="v">{c.base_rate == null ? "Unknown" : money(Number(c.base_rate) * 8 * 1.5)}</div>{c.base_rate != null && <small>8 h × {money(c.base_rate)} × 1.5</small>}</div>}
+              {c.fill_type === "OT" && <OvertimeWages row={c}/>}
               <div><div className="k">Billable coverage</div><div className="v">{c.billable != null ? money(c.billable) : j.building?.coverage_billable === false ? "Included" : "Unpriced"}</div>{j.building?.client && <small>{j.building.client}</small>}</div>
               {(c.billable != null || c.invoice_ref) && <div><div className="k">Invoice</div><div className="v small">{c.invoice_ref || "Unbilled"}</div>{c.invoiced_amount != null && <small>{money(c.invoiced_amount)} invoiced</small>}</div>}
             </div>

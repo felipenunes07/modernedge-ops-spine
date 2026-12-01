@@ -1,6 +1,8 @@
 import { useState } from "react";
+import { ScreenScope, searchResults } from "./useScreenScope";
 import { Absence, api, RunInfo } from "./api";
 import { Badge, Card, Code, CODE_LABEL, Icon, OpenRefs, PageHead, Person, SourcesLink, shortDate, Tone } from "./ui";
+import { MetricHelp } from "./MetricInfo";
 import { Loadable, useLoad } from "./useLoad";
 import "./payroll.css";
 
@@ -91,23 +93,26 @@ export function Absences({ initial, onOpen, onJourney, run }: {
     const shown = entries.filter(({ a, status }) => matches(status.key, outcome) &&
       (!code || a.code === code) && (!building || a.building === building) && (!date || a.date === date) &&
       (!search || [a.employee_name, a.employee_id, a.message, a.building, a.submission_id, a.source_ref, a.reason].some(v => v?.toLowerCase().includes(search))));
-    const filters: { key: Filter; label: string; caption: string }[] = [
-      { key: "review", label: "Awaiting decision", caption: "Held or being reviewed" },
-      { key: "posted", label: "Posted", caption: "Confirmed by payroll" },
-      { key: "unconfirmed", label: "Unconfirmed", caption: "Pending or unverified" },
-      { key: "simulated", label: "Dry-run", caption: "Simulated submissions" },
-      { key: "failed", label: "Payroll failures", caption: "Failed, rejected or voided" },
+    const filters: { key: Filter; label: string; caption: string; definition:string }[] = [
+      { key: "review", label: "Awaiting decision", caption: "Held or being reviewed", definition:"Counts absence cases held for review or with a decision in progress." },
+      { key: "posted", label: "Posted", caption: "Confirmed by payroll", definition:"Counts written decisions with a final POSTED status from payroll. Each resolved absence counts once." },
+      { key: "unconfirmed", label: "Unconfirmed", caption: "Pending or unverified", definition:"Counts cases classified as pending or unverified, including a payroll receipt awaiting a final status." },
+      { key: "simulated", label: "Dry-run", caption: "Simulated submissions", definition:"Counts written decisions recorded with a DRY-RUN submission ID." },
+      { key: "failed", label: "Payroll failures", caption: "Failed, rejected or voided", definition:"Counts written decisions whose payroll response was FAILED, ERROR, REJECTED or VOIDED." },
     ];
     return <div className="task-page pay-page">
+      <ScreenScope section="absences" fields={{ status: outcome, code, building, date,
+        ...searchResults(search, shown, "matching_case_ids", ({a}) => String(a.id)) }}/>
       <PageHead title="Absences and payroll" actions={<><a className="btn ghost" href="#/runs/payroll">Payroll write history</a> <a className="btn" href="#/review">Open review queue <Icon name="arrow" size={15}/></a></>}>
         {run ? "Service period " + run.period + " · Last run in " + run.summary.payroll_mode + " mode" : "Absence decisions and payroll receipts"}
         {matchedWithoutReadback > 0 && <span className="cell-detail">
           The dry run matched {matchedWithoutReadback} {matchedWithoutReadback === 1 ? "absence" : "absences"} to existing payroll receipts and skipped final-status readback.
         </span>}
       </PageHead>
-      <div className="pay-metrics" aria-label="Payroll outcomes">{filters.map(f => <button key={f.key} aria-pressed={outcome === f.key} onClick={() => { reset(); setOutcome(outcome === f.key ? "all" : f.key); }}>
+      <div className="pay-metrics" aria-label="Payroll outcomes">{filters.map(f => <div className="metric-with-help" key={f.key}><button className="pay-metric-primary" aria-pressed={outcome === f.key} onClick={() => { reset(); setOutcome(outcome === f.key ? "all" : f.key); }}>
         <span className="pay-metric-label"><i className={"pay-dot " + f.key}/>{f.label}</span><strong>{count(f.key)}</strong><small>{f.caption}</small>
-      </button>)}</div>
+      </button><MetricHelp label={f.label} value={count(f.key)} definition={f.definition + " The count covers the full service period before register filters."}
+        refs={entries.filter(r=>matches(r.status.key,f.key)).map(({a})=>({source:a.source,ref:a.source_ref}))} onOpen={onOpen}/></div>)}</div>
       <Card flush className="task-register pay-register" title="Absence register" sub={shown.length + " of " + rows.length + " records"}>
         <div className="register-filters pay-filters">
           <input type="search" aria-label="Search absences" placeholder="Search employee, message or receipt" value={q} onChange={e => setQ(e.target.value)}/>

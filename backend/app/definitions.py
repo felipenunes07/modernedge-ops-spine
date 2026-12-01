@@ -45,7 +45,7 @@ def definitions():
     path = Path(os.getenv("KPI_DOCS_DIR", "/client-docs")) / "kpi_definitions.md"
     source = path.read_text(encoding="utf-8-sig") if path.is_file() else ""
     parts = re.split(r"(?m)^\*\*([^*\n]+)\*\*\s*$", source)
-    sections = {name: re.split(r"\n(?:#|The billable amount|\|)", body.strip(), maxsplit=1)[0].strip()
+    sections = {name: re.split(r"(?m)^#{1,6}[ \t]+", body, maxsplit=1)[0].strip()
                 for name, body in zip(parts[1::2], parts[2::2])}
     result = {}
     for key, (heading, formula, basis, sources, section, decision) in METRICS.items():

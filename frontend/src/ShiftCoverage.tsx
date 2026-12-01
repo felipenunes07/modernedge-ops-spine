@@ -1,6 +1,8 @@
 import { useState } from "react";
+import { useScreenScope } from "./useScreenScope";
 import { DaySummary } from "./api";
 import { Icon, shortDate } from "./ui";
+import { MetricHelp } from "./MetricInfo";
 
 const shifts = ["DAY", "NIGHT"] as const;
 export type Shift = typeof shifts[number];
@@ -53,6 +55,8 @@ export function ShiftCoverage({ days, day, shift, pick }: Props) {
   const dates = [...new Set(days.map(row => row.date))].sort();
   const weeks = [...new Set(dates.map(weekStart))];
   const currentWeek = weekStart(day);
+  useScreenScope("shift_coverage", { filter: issue === "short" ? "Short coverage" : "Missing punches",
+    week_start: currentWeek, matching_shifts: exceptions.length });
   const daysInWeek = dates.filter(d => weekStart(d) === currentWeek);
   const rows = new Map(days.map(row => [row.date + row.shift, row]));
 
@@ -75,7 +79,8 @@ export function ShiftCoverage({ days, day, shift, pick }: Props) {
           onClick={() => pick(date,s,true)}>{row.on_post}/{row.contracted}</button> : <span aria-label="No shift recorded">—</span>}</td>;
       })}</tr>)}</tbody>
     </table>
-    <div className="shift-finding"><div><strong>{short.length}</strong><span> / {days.length}</span></div><div><b>shifts below contract</b><p>{weekday(day,{month:"long",year:"numeric"})}</p></div></div>
+    <div className="shift-finding"><div><strong>{short.length}</strong><span> / {days.length}</span></div><div><b>shifts below contract</b><MetricHelp label="Shifts below contract" value={short.length + " of " + days.length + " shifts"}
+        definition="Count the service-month shifts where the recorded on-post headcount is lower than the contracted posts for that shift. Choose a short shift in the list to inspect its roster."/><p>{weekday(day,{month:"long",year:"numeric"})}</p></div></div>
     <div className="register-tabs shift-issue-tabs" role="group" aria-label="Shift exceptions">
       <button aria-pressed={issue === "short"} onClick={() => setIssue("short")}>Short shifts <b>{short.length}</b></button>
       <button aria-pressed={issue === "punch"} onClick={() => setIssue("punch")}>Missing punches <b>{punches.length}</b></button>

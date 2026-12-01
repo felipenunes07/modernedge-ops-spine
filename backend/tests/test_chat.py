@@ -64,6 +64,21 @@ def test_invented_citations_are_dropped(db):
     assert bad == [{"source": "invoice_line", "ref": "NOPE#9"}]
 
 
+def test_question_keeps_its_screen_scope_and_still_requires_verified_records(db, monkeypatch):
+    from app import chat
+    from app.config import Settings
+
+    screen=chat.ScreenContext(page="Coverage billing",period="2037-10",scope={"billing":{"building":"Test site","status":"unbilled"}})
+    client=Mock()
+    draft={"answerable":True,"answer":"Unverified view value","citations":[]}
+    client.beta.messages.create.return_value=SimpleNamespace(stop_reason="end_turn",content=[SimpleNamespace(type="text",text=json.dumps(draft))])
+    monkeypatch.setattr(chat.anthropic,"Anthropic",lambda **kwargs:client)
+    result=chat.ask(Settings(database_url=db,anthropic_api_key="test"),"O que explica este saldo?",screen)
+    sent=client.beta.messages.create.call_args.kwargs
+    assert json.loads(sent["messages"][0]["content"])=={"question":"O que explica este saldo?","current_view":screen.model_dump()}
+    assert not result["answerable"] and not result["citations"]
+
+
 def test_model_sql_cannot_reach_server_files_or_audit_tables(db):
     out = json.loads(run_sql(db, "SELECT pg_read_file('postgresql.conf') AS f"))
     assert "error" in out and "permission denied" in out["error"]

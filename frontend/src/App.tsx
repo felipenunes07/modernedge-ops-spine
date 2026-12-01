@@ -6,6 +6,7 @@ import { api, MetricProof, Ref } from "./api";
 import { Billing } from "./Billing";
 import { Buildings } from "./Buildings";
 import { Chat } from "./Chat";
+import { ScreenAssistant } from "./ScreenAssistant";
 import { Journey } from "./Journey";
 import { Overview } from "./Overview";
 import { Quality } from "./Quality";
@@ -165,6 +166,7 @@ export default function App() {
       {journey !== null && <Journey id={journey} onClose={() => setJourney(null)} onOpen={open} />}
       {panel?.proof?.kind === "operations" ? <OperationalEvidence proof={panel.proof} period={run?.period} onClose={() => setPanel(null)}/>
         : panel && <SourcePanel title={panel.title} refs={panel.refs} proof={panel.proof} period={run?.period} onClose={() => setPanel(null)} />}
+      <ScreenAssistant page={route.page} label={NAV.find(item=>item.page===route.page)!.label} run={run} onOpen={open}/>
     </div>
   );
 }

@@ -1,0 +1,43 @@
+.metric-info-mark {
+  display:inline-flex; align-items:center; justify-content:center; flex:none; vertical-align:-.16em;
+  line-height:1; color:var(--accent-ink); font-style:normal; opacity:1;
+}
+.ledger-rows button:has(.metric-info-mark) { grid-template-columns:minmax(0,1fr) auto 16px; }
+.metric-info-mark > svg { flex:none; display:block; width:16px; height:16px; color:inherit; }
+button:has(.metric-info-mark):focus-visible { outline:2px solid var(--accent-ink); outline-offset:2px; }
+.metric-figure { white-space:nowrap; }
+.metric-figure .metric-info-mark { margin-inline-start:4px; }
+.metric-top>.metric-info-mark { margin-inline-start:auto; }
+.metric-with-help { position:relative; min-width:0; }
+button.metric-info-action,.exec-position button.metric-info-action {
+  display:inline-flex; align-items:center; justify-content:center; cursor:pointer;
+  min-width:28px; width:28px; height:28px; padding:0; border:0; border-radius:4px;
+  background:transparent; color:var(--accent-ink); vertical-align:middle;
+}
+.metric-with-help>button.metric-info-action { position:absolute; inset:3px 3px auto auto; z-index:1; }
+button.metric-info-action:hover { background:var(--accent-soft); }
+.metric-info-action:focus-visible { outline:2px solid var(--accent-ink); outline-offset:-2px; }
+.metric-with-help>button:first-child,.metric-with-help>a:first-child { height:100%; width:100%; }
+.journey-summary-grid .journey-measure>a { display:grid; align-content:start; gap:3px; text-align:start; text-decoration:none; color:var(--ink); }
+.journey-summary-grid .journey-measure>a>span,.pay-metrics .pay-metric-label { padding-inline-end:19px; }
+.balance-foot .billing-measure { padding-inline-end:37px; }
+.balance-foot .billing-measure>.metric-info-action { right:-2px; top:-6px; }
+.shift-finding .metric-info-action { margin-inline-start:4px; }
+.measure-reading>strong { display:block; margin:.3rem 0 .6rem; font-size:1.6rem; font-variant-numeric:tabular-nums; }
+.measure-reading>p { line-height:1.6; }
+.exec-position .metric-inline-label,.journey-summary-grid .metric-inline-label { display:inline-flex; gap:4px; align-items:center; }
+.exec-position .metric-info-mark>svg { display:block; }
+.exec-position .metric-with-help>button:first-child { padding-inline-end:26px; }
+.exec-position .metric-with-help+button,.exec-position button+.metric-with-help,.exec-position .metric-with-help+.metric-with-help { border-inline-start:1px solid var(--line); }
+.exec-finance-measures .metric-figure { display:inline-flex; align-items:center; justify-content:flex-end; }
+.exec-gross-profit .metric-figure { display:inline-block; }
+.exec-findings .metric-info-action { vertical-align:middle; }
+@media(max-width:680px) {
+  .exec-position.exec-four-measures>:nth-child(odd) { border-inline-start:0; }
+  .exec-position.exec-four-measures .metric-with-help>button:first-child { padding-inline-start:9px; }
+}
+@media(max-width:480px) { .pay-page .pay-metrics { grid-template-columns:repeat(2,minmax(0,1fr)); } }
+@media(pointer:coarse) {
+  button.metric-info-action,.exec-position button.metric-info-action { height:32px; width:32px; }
+  .metric-figure:is(button) { min-height:30px; }
+}

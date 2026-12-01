@@ -1,6 +1,8 @@
 import { useState } from "react";
+import { useScreenScope } from "./useScreenScope";
 import { kpiProof, KpiRow } from "./api";
-import { Card, Icon, money, OpenRefs, pct } from "./ui";
+import { Card, money, OpenRefs, pct } from "./ui";
+import { InfoMark } from "./MetricInfo";
 
 const measures = {
   gross_margin_pct: { label: "Gross margin", format: pct, refs: ["gross_margin"], lowestFirst: true },
@@ -22,6 +24,7 @@ function unavailable(row: KpiRow, measure: Measure) {
 
 export function Comparison({ rows, onOpen, onBuilding }: { rows: KpiRow[]; onOpen: OpenRefs; onBuilding: (name: string) => void }) {
   const [measure, setMeasure] = useState<Measure>("gross_margin_pct");
+  useScreenScope("comparison", { metric: measure, building_count: rows.length });
   const spec = measures[measure];
   const ranked = [...rows].sort((a, b) => Number(Boolean(unavailable(a, measure))) - Number(Boolean(unavailable(b, measure))) ||
     (Number(a.figures[measure]) - Number(b.figures[measure])) * (spec.lowestFirst ? 1 : -1) || a.building.localeCompare(b.building));
@@ -62,7 +65,7 @@ export function Comparison({ rows, onOpen, onBuilding }: { rows: KpiRow[]; onOpe
           {low < 0 && <i className="zero" style={{left: `${zero}%`}}/>}
           {!missing && <i className={value < 0 ? "negative" : i === 0 ? "leading" : ""} style={{left: `${zero + Math.min(0, value) / span * 100}%`, width: `${Math.abs(value) / span * 100}%`}}/>}
         </div>
-        <button className="compare-value" aria-label={`${r.building}, ${spec.label}, ${label}. View sources`} onClick={() => onOpen(`${r.building} · ${spec.label} · ${label}`, refs, kpiProof(r, measure))}>{label}<Icon name="link" size={12}/></button>
+        <button className="compare-value" aria-haspopup="dialog" aria-label={`${r.building}, ${spec.label}, ${label}. View calculation, definition and sources`} onClick={() => onOpen(`${r.building} · ${spec.label} · ${label}`, refs, kpiProof(r, measure))}>{label}<InfoMark/></button>
       </div>;
     })}
     {!rows.length && <p className="empty">No buildings in this service period.</p>}

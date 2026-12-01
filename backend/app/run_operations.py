@@ -5,11 +5,12 @@ import json
 import re
 import time
 import zipfile
+from collections import Counter
 from pathlib import Path
 from decimal import Decimal
 
 import psycopg
-from psycopg.rows import dict_row
+from psycopg.rows import dict_row, tuple_row
 from psycopg.types.json import Jsonb
 
 from . import run_events as events
@@ -61,6 +62,24 @@ def redacted(value, secrets):
     return result
 
 
+def absence_identities(conn):
+    # Derived database IDs restart on each publication. A source can report multiple people or shifts.
+    with conn.cursor(row_factory=tuple_row) as cur:
+        return Counter(cur.execute("SELECT source, source_ref, date::text, employee_id, shift FROM absence"))
+
+
+def record_delta(before, after, fields, clean):
+    changes = {}
+    for name, difference in (("added", after - before), ("removed", before - after)):
+        changes[name] = sum(difference.values())
+        sample = []
+        for key in sorted(difference, key=lambda row: tuple(value or "" for value in row))[:12]:
+            facts = {field: clean(value)[:320] for field, value in zip(fields, key) if value is not None}
+            sample.append({**facts, "occurrences": difference[key]})
+        changes[name + "_records"] = sample
+    return changes
+
+
 class Attempt:
     def __init__(self, settings, trigger):
         self.settings = settings
@@ -80,6 +99,7 @@ class Attempt:
                 FROM run r LEFT JOIN pipeline_execution e ON e.snapshot_id=r.id
                 ORDER BY r.id DESC LIMIT 1
             """).fetchone()
+            self.prior_absences = absence_identities(self.conn)
             self.prior_issues = {(e["source"], e["record_ref"], e["issue"]) for e in
                                  self.conn.execute("SELECT source, record_ref, issue FROM exception")}
             self.id = self.conn.execute("""
@@ -134,8 +154,14 @@ class Attempt:
                                    for k, v in summary.items() if type(v) in (int, float) and
                                    type(before.get(k)) in (int, float)]
             issues = {(r.source, r.record_ref, r.issue) for r in result.exceptions.rows}
-            self.detail["exception_changes"] = {"added": len(issues - self.prior_issues),
-                                               "cleared": len(self.prior_issues - issues)}
+            issue_delta = record_delta(Counter(self.prior_issues), Counter(issues),
+                                      ("source", "record_ref", "issue"), self.clean)
+            self.detail["exception_changes"] = {"added": issue_delta["added"], "cleared": issue_delta["removed"]}
+            self.detail["record_changes"] = {
+                "absences": record_delta(self.prior_absences, absence_identities(cur.connection),
+                                         ("source", "record_ref", "date", "employee_id", "shift"), self.clean),
+                "exceptions": issue_delta,
+            }
         submitted = [s for s in result.submissions if s.submission_id and s.submission_id != "DRY-RUN"]
         receipt_ids = {s.submission_id for s in submitted}
         self.detail["payroll"].update(confirmed_posted=sum(s.final_status == "POSTED" for s in submitted),

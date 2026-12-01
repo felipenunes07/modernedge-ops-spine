@@ -1,8 +1,11 @@
 import { useCallback, useEffect, useState } from "react";
+import { useScreenScope } from "./useScreenScope";
 import { Card, money, PageHead } from "./ui";
 import { readJson } from "./MonthEnd";
 import "./month-end.css";
 
+type ChangedRecord = {source?:string; record_ref?:string; employee_id?:string; date?:string; shift?:string; issue?:string; occurrences:number};
+type RecordChanges = {added:number; removed:number; added_records:ChangedRecord[]; removed_records:ChangedRecord[]};
 type Run = {id:string;trigger:string; status:string; period:string|null;payroll_mode:string|null;
   started_at:string|null;finished_at:string|null;stage:string|null;
   stages:{name:string;started_at:string;finished_at:string|null}[];
@@ -10,6 +13,7 @@ type Run = {id:string;trigger:string; status:string; period:string|null;payroll_
     delimiter?:string;balance_as_of?:string|string[];date_order?:string;unit?:string}[];
   counters:Record<string,number>;payroll:Record<string,number>;summary:Record<string,number|string|boolean>;
   diff:{metric:string;before:number;after:number;delta:number}[];exception_changes?:{added:number;cleared:number};
+  record_changes?:{absences:RecordChanges;exceptions:RecordChanges};
   error:string|null;audit_url:string|null;snapshot_id:number|null};
 type Runs = {runs:Run[];active_id:string|null;payroll_mode:string};
 const words = (s:string) => s.replaceAll("_"," ");
@@ -47,6 +51,8 @@ export function Execution({onFinish,initialTab}:{onFinish:()=>void;initialTab:st
     }catch(e){setError(String(e));}finally{setStarting(false);}
   }
   const run=data?.runs.find(r=>r.id===selected) ?? data?.runs[0];
+  useScreenScope("runs", { tab, run_id: run?.id, snapshot_id: run?.snapshot_id, period: run?.period, status: run?.status,
+    stage: run?.stage, payroll_mode: run?.payroll_mode, trigger: run?.trigger, input_count: run?.inputs.length });
   return <div className="task-page month-end"><PageHead title="Run history" actions={<button className="btn" disabled={!data || starting || !!data.active_id}
     onClick={()=>void start()}>{starting?"Starting…":data?.active_id?"Run in progress":"Run the month"}</button>}>
     {data && (data.payroll_mode==="live"?"Live payroll · eligible absences are submitted and verified.":"Simulation · payroll writes are disabled.")}
@@ -87,7 +93,23 @@ export function Execution({onFinish,initialTab}:{onFinish:()=>void;initialTab:st
       <thead><tr><th>Measure</th><th className="r">Previous</th><th className="r">This run</th><th className="r">Change</th></tr></thead>
       <tbody>{run.diff.map(d=><tr key={d.metric}><td>{words(d.metric.replace(/_cents$/,""))}</td><td className="r">{value(d.metric,d.before)}</td><td className="r">{value(d.metric,d.after)}</td>
         <td className="r">{d.delta>0?"+":""}{value(d.metric,d.delta)}</td></tr>)}</tbody></table></div>
-      {run.exception_changes && <p>{run.exception_changes.added} new exceptions · {run.exception_changes.cleared} cleared</p>}
+      {run.record_changes ? (["absences","exceptions"] as const).map(kind => {
+        const changes = run.record_changes![kind];
+        return <section key={kind}><h3>{kind === "absences" ? "Absence records" : "Exception records"}</h3>
+          <p>{changes.added} added · {changes.removed} {kind === "exceptions" ? "cleared" : "removed"}</p>
+          {(["added","removed"] as const).map(direction => {
+            const records = direction === "added" ? changes.added_records : changes.removed_records;
+            if (!records.length) return null;
+            return <details key={direction}><summary>{direction === "added" ? "Added" : kind === "exceptions" ? "Cleared" : "Removed"} records
+              {records.reduce((sum,r) => sum + r.occurrences,0) < changes[direction] ? " (first " + records.length + " identities)" : ""}</summary>
+              <ul>{records.map((r,i) => <li key={i}><strong>{r.source} · {r.record_ref}</strong>
+                <span> {[r.date, r.shift, r.employee_id, r.issue].filter(Boolean).join(" · ")}{r.occurrences > 1 && " × " + r.occurrences}</span></li>)}</ul>
+            </details>;
+          })}</section>;
+      }) : <>
+        {run.exception_changes && <p>{run.exception_changes.added} new exceptions · {run.exception_changes.cleared} cleared</p>}
+        {run.status === "succeeded" && <p className="small muted">Individual record changes are unavailable for this execution.</p>}
+      </>}
       {!run.diff.length && <p className="empty">A comparable earlier execution is required to show changes.</p>}</Card>}
   </>}</div>;
 }

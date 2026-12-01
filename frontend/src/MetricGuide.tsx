@@ -1,7 +1,11 @@
-import { api, type FigureKey, type FigureProof, type Ref, type SourceRecord } from "./api";
+import { api, type FigureKey, type FigureProof, type Ref, type SourceRecord, type Tie } from "./api";
 import { money, pct } from "./ui";
 import { Loadable, useLoad } from "./useLoad";
+import { OfficialDefinition } from "./OfficialDefinition";
+import { ArCalculation } from "./ArCalculation";
+import type { OpenRefs } from "./ui";
 import "./metric-guide.css";
+import { ASK_ON_SCREEN } from "./assistantHost";
 
 const names: Record<FigureKey, string> = {
   contracted_headcount: "Contracted posts", active_headcount: "Active headcount", headcount_variance: "Staffing gap",
@@ -28,19 +32,45 @@ export function AskEvidence({ subject, scope, period, value, records }: { subjec
   const question = value === undefined
     ? `What do the linked records show about ${subject}${context ? " (" + context + ")" : ""}?${example ? " Refer to " + example + "." : ""}`
     : `How was ${subject.toLowerCase()} of ${value} calculated for ${context || "the current service period"}? Show the inputs and cite the contributing records.`;
-  return <a className="metric-ask" href={"#/ask/" + encodeURIComponent(question.slice(0,2000))}>{value === undefined ? "Ask about these records" : "Ask about this number"}</a>;
+  return <a className="metric-ask" href={"#/ask/" + encodeURIComponent(question.slice(0,2000))} onClick={e=>{
+    if (e.ctrlKey || e.shiftKey || e.altKey || e.metaKey) return;
+    const handled = !window.dispatchEvent(new CustomEvent(ASK_ON_SCREEN,{detail:question,cancelable:true}));
+    if (handled) e.preventDefault();
+  }}>{value === undefined ? "Ask about these records" : "Ask about this number"}</a>;
 }
 
-export function MetricGuide({ metric, scope, period, value, onRecords }: { metric: FigureKey; scope?: string; period?: string; value: string; onRecords?: () => void }) {
+export type EvidenceStatus = { label: string; detail: string };
+
+const evidenceMethod: Record<FigureKey,string> = {
+  contracted_headcount:"Contract-derived", active_headcount:"Roster-derived", headcount_variance:"Calculated",
+  scheduled_shifts:"Roster-derived", callout_shifts:"Record-derived", callout_rate:"Calculated from case and roster records",
+  fill_rate:"Calculated from dispatch records", overtime_hours:"Calculated from overtime postings",
+  overtime_dollars:"Calculated from overtime postings", revenue:"Invoice-register derived", labor_cost:"Ledger-derived",
+  gross_margin:"Calculated from invoice and ledger records", gross_margin_pct:"Calculated from invoice and ledger records",
+  unbilled_coverage_count:"Record-matched", unbilled_coverage_dollars:"Contract-calculated", ar_aging:"Ledger-derived",
+};
+
+export function reconciliationStatus(proof: FigureProof, tie?: Tie): EvidenceStatus | undefined {
+  if (proof.metric !== "revenue" || proof.building || proof.scope || tie?.check !== "revenue" || tie.scope !== "all buildings" || !tie.exact) return;
+  const selected=number(proof.value), left=number(tie.left), right=number(tie.right), diff=number(tie.diff);
+  if (selected===null || left===null || right===null || diff===null || Math.round(selected*100)!==Math.round(left*100)) return;
+  const matched=tie.ok && diff===0 && Math.round(left*100)===Math.round(right*100);
+  return matched ? {label:"Reconciled",detail:"The recorded all-building revenue check matched the service-month invoice register to the cent."}
+    : {label:"Reconciliation difference",detail:"The recorded all-building revenue check has a difference of " + money(diff) + "."};
+}
+
+export function MetricGuide({ metric, scope, period, value, status, onRecords }: { metric: FigureKey; scope?: string; period?: string; value: string; status?: EvidenceStatus; onRecords?: () => void }) {
   const state = useLoad(api.definitions);
   return <section className="metric-guide" aria-label="Metric methodology">
     <header><h3>How this is measured</h3><AskEvidence subject={names[metric]} scope={scope ?? "All buildings"} period={period} value={value}/></header>
+    <div className="metric-evidence-status" role="group" aria-label="Evidence status"><small>Evidence status</small><strong>{status?.label ?? evidenceMethod[metric]}</strong>
+      <span>{[scope || "All buildings",period].filter(Boolean).join(" · ")}</span>{status?.detail && <p>{status.detail}</p>}</div>
     <Loadable state={state} what="the metric definition">{catalog => {
       const info = catalog.metrics[metric];
       if (!info) return <p className="small muted">The definitions catalog has no entry for this figure.</p>;
       const decision = /^\/api\/definitions\/decisions\/[a-z0-9-]+$/.test(info.decision_url);
       return <dl>
-        <div><dt>{info.official ? "Client definition" : "Methodology"}</dt><dd>{info.definition}<small>{catalog.document}</small></dd></div>
+        <div className="metric-definition"><dt>{info.official ? "Client definition" : "Methodology"}</dt><dd>{info.official ? <OfficialDefinition text={info.definition}/> : info.definition}<small>{catalog.document}</small></dd></div>
         <div><dt>Formula</dt><dd>{info.formula}</dd></div>
         <div><dt>Evidence basis</dt><dd>{info.basis}<small>{info.sources.join(" · ")}</small>{onRecords && <button type="button" className="link small" onClick={onRecords}>Inspect contributing records</button>}</dd></div>
         <div><dt>Decision</dt><dd>{info.decision}{decision && <a href={info.decision_url} target="_blank" rel="noreferrer">Decision log · {info.decision_heading}<span className="sr-only"> (opens a new tab)</span></a>}</dd></div>
@@ -69,7 +99,7 @@ function OvertimeInputs({ proof, refs }: { proof: FigureProof; refs: Ref[] }) {
   }}</Loadable>;
 }
 
-export function FigureCalculation({ proof, refs, records }: { proof: FigureProof; refs: Ref[]; records: Map<string,SourceRecord> | null }) {
+export function FigureCalculation({ proof, refs, records, onOpen }: { proof: FigureProof; refs: Ref[]; records: Map<string,SourceRecord> | null; onOpen: OpenRefs }) {
   const {metric, value, figures} = proof;
   const shown = displayFigure(metric, value);
   let equation = "";
@@ -91,9 +121,9 @@ export function FigureCalculation({ proof, refs, records }: { proof: FigureProof
       equation = `${sample} = ${money(total)}${Math.round(total * 100) === Math.round(Number(value) * 100) ? "" : " · differs from the selected figure"}`;
     }
   }
-  if (metric === "ar_aging") equation = `Net open balance after applied payments for ${proof.scope ?? "the selected aging bucket"}. ${refs.length} contributing document references.`;
   return <section className="metric-calculation"><h3>{names[metric]} calculation</h3><strong>{shown}</strong>
     {equation && <p className="metric-equation">{equation}</p>}
+    {metric === "ar_aging" && <ArCalculation value={proof.value} refs={refs} records={records} onOpen={onOpen}/>}
     {(metric === "overtime_dollars" || metric === "overtime_hours") && <OvertimeInputs proof={proof} refs={refs}/>}
   </section>;
 }

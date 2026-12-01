@@ -1,4 +1,5 @@
 import { useState } from "react";
+import { ScreenScope, searchResults } from "./useScreenScope";
 import { api, type Absence, type KpiRow, type OperationalProof, type Ref } from "./api";
 import { sourceName } from "./Absences";
 import { MetricGuide } from "./MetricGuide";
@@ -21,7 +22,8 @@ function counts(row: KpiRow, metric: Metric): [number, number] {
   return metric === "callout_rate" ? [f.callout_shifts, f.scheduled_shifts] : [f.filled_postings, f.postings];
 }
 
-function RosterContributions({ rows, onOpen }: { rows: KpiRow[]; onOpen: OpenRefs }) {
+function RosterContributions({ rows, period, onOpen }: { rows: KpiRow[]; period?: string; onOpen: OpenRefs }) {
+  const evidence = useLoad(api.scheduledShifts);
   return <div className="op-rosters"><p>Each scheduled weekday counts once for a permanent employee in their assigned building on that date.</p>
     {rows.map(row => {
       const refs = row.refs.scheduled_shifts ?? [];
@@ -31,6 +33,30 @@ function RosterContributions({ rows, onOpen }: { rows: KpiRow[]; onOpen: OpenRef
           {format(refs.length)} roster {refs.length === 1 ? "record" : "records"}</button> : <small>No roster references</small>}
       </div>;
     })}
+    <Loadable state={evidence} what="scheduled employee-days">{buildings => rows.map(row => {
+      const detail = buildings.find(b => b.building === row.building);
+      const counted = new Set((row.refs.scheduled_shifts ?? []).map(ref => ref.ref));
+      if (!detail || (period && detail.period !== period) || detail.scheduled_shifts !== row.figures.scheduled_shifts ||
+          detail.employees.filter(e => e.counted).length !== counted.size ||
+          detail.employees.some(e => e.counted && !counted.has(e.employee_id))) {
+        return <p className="small muted" key={row.building}>The employee-day breakdown is unavailable for the displayed {row.building} figure.</p>;
+      }
+      return <details className="op-breakdown" key={row.building} open={rows.length === 1}>
+        <summary>{row.building} · contributions by employee</summary>
+        <p>{format(detail.documented_shifts)} of {format(detail.scheduled_shifts)} scheduled shifts traced to assigned roster dates.
+          {!detail.reconciled && " The available roster or source records do not fully explain this figure."}</p>
+        <ul className="op-records">{detail.employees.map(person => <li key={person.employee_id}>
+          <div><strong>{person.name || person.employee_id}</strong><small>{[person.employee_id, shiftName(person.shift)].filter(Boolean).join(" · ")}</small>
+            {person.dates.length ? <details><summary>{format(person.dates.length)} assigned {person.dates.length === 1 ? "weekday" : "weekdays"}</summary>
+              <p>{person.dates.map(shortDate).join(" · ")}</p></details> : <small>No assigned dates in the stored shift roster.</small>}
+            {!person.counted && <small>Assignment has no matching contributor reference in this KPI.</small>}
+          </div>
+          {person.refs.length ? <button type="button" className="link small" onClick={() => onOpen(
+            row.building + " · " + person.employee_id + " · schedule evidence", person.refs)}>
+            {person.refs.some(ref => ref.source === "paf") ? "Assignment sources" : "Roster source"}</button> : <small>Source unavailable</small>}
+        </li>)}</ul>
+      </details>;
+    })}</Loadable>
   </div>;
 }
 
@@ -64,6 +90,7 @@ function CalloutRecords({ rows, onOpen, onJourney }: { rows: KpiRow[]; onOpen: O
       .sort((a,b) => (b.absence?.date ?? "").localeCompare(a.absence?.date ?? "") || a.building.localeCompare(b.building) || a.ref.ref.localeCompare(b.ref.ref));
     const num = selected.reduce((s,r) => s + r.occurrences,0);
     return <>
+      <ScreenScope section="callout_evidence" fields={{ ...searchResults(query, selected, "matching_refs", item => item.ref.source + ":" + item.ref.ref), counted_shifts: num }}/>
       <div className="op-filters"><label>Search reports<input type="search" placeholder="Employee, site, date or code" value={query} onChange={e => setQuery(e.target.value)}/></label></div>
       <p className="op-count" role="status">{format(num)} counted {num === 1 ? "shift" : "shifts"} · {format(selected.length)} contributing {selected.length === 1 ? "report" : "reports"}</p>
       <ul className="op-records">{selected.map(item => {
@@ -106,6 +133,8 @@ function DispatchRecords({ rows, period, initial, onOpen }: { rows: KpiRow[]; pe
       textMatch(query,[ref.ref,building,posting?.date,posting?.covering_name,posting?.reason,posting?.status,posting?.absent_employee_id]))
       .sort((a,b)=>(b.posting?.date ?? "").localeCompare(a.posting?.date ?? "") || a.ref.ref.localeCompare(b.ref.ref));
     return <>
+      <ScreenScope section="dispatch_evidence" fields={{ status: group, reason,
+        ...searchResults(query, shown, "matching_posting_ids", entry => entry.ref.ref) }}/>
       <nav className="op-tabs" aria-label="Posting status">{(["Eligible","Filled","Unfilled","Cancelled"] as const).map(k =>
         <button key={k} aria-pressed={group === k} onClick={()=>setGroup(k)}>{k} <b>{grouped[k].length}</b></button>)}</nav>
       <div className="op-filters"><label>Search postings<input type="search" placeholder="Posting, worker, site or date" value={query} onChange={e=>setQuery(e.target.value)}/></label>
@@ -152,6 +181,9 @@ export function OperationalEvidence({ proof, period, onClose }: { proof: Operati
       const known = Number.isInteger(top) && Number.isInteger(base) && (!site || rows.length > 0);
       const numerator = callout ? "call-out shifts" : "filled postings", denominator = callout ? "scheduled shifts" : "eligible postings";
       return <div className="op-evidence">
+        <ScreenScope section="operational_metric" fields={{ metric: proof.figure ?? proof.metric, building: site || "All buildings",
+          tab: callout ? scheduled ? "Scheduled shifts" : "Counted call-outs" : "Dispatch postings", period,
+          numerator: known ? top : undefined, denominator: known ? base : undefined }}/>
         <label className="op-scope">Building<select aria-label="Building" value={site} onChange={e=>setSite(e.target.value)}>
           <option value="">All buildings</option>{site && !rows.length && <option value={site}>{site}</option>}
           {d.buildings.map(r=><option key={r.building} value={r.building} translate="no">{r.building}</option>)}</select></label>
@@ -160,6 +192,7 @@ export function OperationalEvidence({ proof, period, onClose }: { proof: Operati
         <p className="op-definition">{callout ? "Identified, non-rejected call-outs count on employed weekdays for permanent staff, at the building assigned on the absence date." :
           "A filled posting counts once. The denominator includes all non-cancelled call-out, vacation and other dispatch postings for these buildings."}</p>
         <MetricGuide metric={proof.figure ?? proof.metric} scope={site || "All buildings"} period={period}
+          status={!known ? {label:"Unavailable",detail:"The recorded counts are missing for this scope."} : base===0 && !["scheduled_shifts","callout_shifts"].includes(proof.figure ?? "") ? {label:"Unavailable",detail:"A zero denominator leaves the rate undefined."} : undefined}
           value={!known ? "Unavailable" : proof.figure === "scheduled_shifts" ? format(base) : proof.figure === "callout_shifts" ? format(top) : base ? pct(top/base) : "Undefined"}/>
         {!site && rows.length > 0 && <details className="op-breakdown"><summary>Breakdown by building</summary><table className="t"><thead><tr><th>Building</th><th className="r">{callout ? "Call-outs" : "Filled"}</th><th className="r">{callout ? "Scheduled" : "Eligible"}</th><th className="r">Rate</th></tr></thead>
           <tbody>{rows.map(row=>{const [a,b]=counts(row,proof.metric);return <tr key={row.building}><td><button className="link small" onClick={()=>setSite(row.building)}>{row.building}</button></td>
@@ -167,7 +200,7 @@ export function OperationalEvidence({ proof, period, onClose }: { proof: Operati
         {callout ? <>
           <nav className="op-tabs" aria-label="Call-out evidence"><button aria-pressed={!scheduled} onClick={()=>setScheduled(false)}>Counted call-outs</button>
             <button aria-pressed={scheduled} onClick={()=>setScheduled(true)}>Scheduled shifts</button></nav>
-          {scheduled ? <RosterContributions rows={rows} onOpen={open}/> : <CalloutRecords rows={rows} onOpen={open} onJourney={setJourney}/>}
+          {scheduled ? <RosterContributions rows={rows} period={period} onOpen={open}/> : <CalloutRecords rows={rows} onOpen={open} onJourney={setJourney}/>}
         </> : <DispatchRecords key={site} rows={rows} period={period} initial={proof.initial} onOpen={open}/>}
       </div>;
     }}</Loadable>

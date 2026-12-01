@@ -1,3 +1,5 @@
+import type { ReactNode } from "react";
+import type { EvidenceStatus } from "./MetricGuide";
 import { api, type Coverage, type FinancialProof, type Ref } from "./api";
 import { money, pct, shortDate, type OpenRefs } from "./ui";
 import { Loadable, useLoad } from "./useLoad";
@@ -6,6 +8,13 @@ import "./financial-evidence.css";
 const number = (v: unknown) => v == null || v === "" || !Number.isFinite(Number(v)) ? null : Number(v);
 const decimal = (v: number) => v.toLocaleString("en-US", { maximumFractionDigits: 9 });
 const rateMoney = (v: number) => v.toLocaleString("en-US", { style: "currency", currency: "USD", minimumFractionDigits: 2, maximumFractionDigits: 8 });
+
+export function OvertimeWages({ row }: { row: Coverage }) {
+  const amount=number(row.overtime_dollars), rate=number(row.base_rate);
+  const hours=number(row.calculation?.hours), multiplier=number(row.calculation?.multiplier);
+  return <div className="posting-wages"><div className="k">Overtime wages</div><div className="v">{amount===null ? "Unavailable" : money(amount)}</div>
+    {hours!==null && rate!==null && multiplier!==null && <small>{decimal(hours)} h × {rateMoney(rate)}/h × {decimal(multiplier)}</small>}</div>;
+}
 
 export function CoverageCalculation({ row, onOpen }: { row: Coverage; onOpen: OpenRefs }) {
   const calc = row.calculation;
@@ -27,20 +36,29 @@ export function CoverageCalculation({ row, onOpen }: { row: Coverage; onOpen: Op
   </div>;
 }
 
-function UnbilledProof({ amount, refs, onOpen }: { amount: string | number; refs: Ref[]; onOpen: OpenRefs }) {
+type Methodology = (status?: EvidenceStatus, missingAmount?: boolean) => ReactNode;
+
+function UnbilledProof({ amount, refs, onOpen, methodology }: { amount: string | number; refs: Ref[]; onOpen: OpenRefs; methodology: Methodology }) {
   const state = useLoad(api.coverage);
   const ids = refs.filter(ref => ref.source === "dispatch_posting").map(ref => ref.ref);
   const expected = number(amount);
-  return <section className="financial-proof"><h3>Unbilled coverage calculation</h3>
-    <Loadable state={state} what="contributing coverage shifts">{all => {
-      const byId = new Map(all.map(row => [row.posting_id,row]));
-      const postings = ids.flatMap(id => byId.has(id) ? [byId.get(id)!] : []);
-      const incomplete = postings.length < ids.length || postings.some(row => number(row.billable) === null || row.status !== "FILLED" || Boolean(row.invoice_ref));
-      const actualCents = postings.reduce((cents, row) => cents + Math.round((number(row.billable) ?? 0) * 100), 0);
-      const actual = actualCents / 100;
-      const matches = expected !== null && Math.round(expected * 100) === actualCents;
+  const byId = new Map((state.data ?? []).map(row => [row.posting_id,row]));
+  const postings = ids.flatMap(id => byId.has(id) ? [byId.get(id)!] : []);
+  const incomplete = postings.length < ids.length || postings.some(row => number(row.billable) === null || row.status !== "FILLED" || Boolean(row.invoice_ref));
+  const actualCents = postings.reduce((cents,row)=>cents+Math.round((number(row.billable) ?? 0)*100),0);
+  const actual = actualCents / 100;
+  const matches = expected !== null && Math.round(expected * 100) === actualCents;
+  let status: EvidenceStatus | undefined;
+  if (state.loading) status={label:"Checking evidence",detail:"Loading the billable values for the selected postings."};
+  else if (state.error) status={label:"Evidence unavailable",detail:"Contributing coverage postings could not be retrieved."};
+  else if (incomplete || expected===null) status={label:"Incomplete pricing",detail:"A complete amount is unavailable because a posting or billable amount is missing or has changed."};
+  else if (!matches) status={label:"Reconciliation difference",detail:"The selected amount differs from the sum of stored coverage charges."};
+  else if (postings.some(row=>number(row.calculation?.computed)===null)) status={label:"Stored posting amounts",detail:"The saved charges are available. Some contract inputs needed to reproduce them are missing."};
+  else if (postings.some(row=>Math.round(number(row.calculation?.computed)!*100)!==Math.round(number(row.billable)!*100))) status={label:"Contract calculation difference",detail:"At least one stored shift charge differs from its service-date contract calculation."};
+  return <><section className="financial-proof"><h3>Unbilled coverage calculation</h3>
+    <Loadable state={state} what="contributing coverage shifts">{() => {
       return <>
-        <p className="financial-lead"><strong>{expected === null ? "Unavailable" : money(expected)}</strong><span>{ids.length} covered {ids.length === 1 ? "shift" : "shifts"} without a matched invoice line</span></p>
+        <p className="financial-lead"><strong>{expected === null || incomplete ? "Unavailable" : money(expected)}</strong><span>{ids.length} covered {ids.length === 1 ? "shift" : "shifts"} without a matched invoice line</span></p>
         {incomplete ? <p className="warn small">Some linked shifts or billable values are unavailable or have changed. A complete reconciliation is unavailable.</p> :
           expected !== null && <p className={matches ? "financial-equation" : "warn small"}>
             {postings.length > 0 && postings.length <= 8 ? postings.map(row => money(row.billable)).join(" + ") : "Sum of stored shift charges"} = <strong>{money(actual)}</strong>
@@ -55,11 +73,11 @@ function UnbilledProof({ amount, refs, onOpen }: { amount: string | number; refs
         </article>)}
       </>;
     }}</Loadable>
-  </section>;
+  </section>{methodology(status, !state.loading && !state.error && (incomplete || expected===null))}</>;
 }
 
-export function FinancialExplanation({ proof, refs, onOpen }: { proof: FinancialProof; refs: Ref[]; onOpen: OpenRefs }) {
-  if (proof.kind === "coverage") return <UnbilledProof amount={proof.amount} refs={refs} onOpen={onOpen}/>;
+export function FinancialExplanation({ proof, refs, onOpen, methodology }: { proof: FinancialProof; refs: Ref[]; onOpen: OpenRefs; methodology: Methodology }) {
+  if (proof.kind === "coverage") return <UnbilledProof amount={proof.amount} refs={refs} onOpen={onOpen} methodology={methodology}/>;
   const revenue = number(proof.revenue), labor = number(proof.labor);
   const margin = revenue !== null && labor !== null ? (Math.round(revenue * 100) - Math.round(labor * 100)) / 100 : null;
   return <section className="financial-proof"><h3>Gross margin calculation</h3>

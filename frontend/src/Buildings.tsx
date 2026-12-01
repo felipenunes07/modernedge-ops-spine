@@ -1,6 +1,8 @@
 import { Fragment, useEffect, useMemo, useRef, useState } from "react";
+import { ScreenScope, useScreenScope, searchResults } from "./useScreenScope";
 import { api, DaySummary, kpiProof, KpiRow, RosterRow, ShiftView } from "./api";
-import { Badge, Card, Code, Icon, money, money0, OpenRefs, pct, Person, SourcesLink, Tone, hhmm, shortDate } from "./ui";
+import { Badge, Card, Code, Icon, money, OpenRefs, pct, Person, SourcesLink, Tone, hhmm, shortDate } from "./ui";
+import { InfoMark } from "./MetricInfo";
 import "./buildings.css";
 import "./executive.css";
 import { initialShift, Shift, ShiftCoverage, ShiftNavigator } from "./ShiftCoverage";
@@ -22,16 +24,17 @@ function BuildingLedger({ k, onOpen }: { k: KpiRow; onOpen: OpenRefs }) {
   const metrics: [string, string, keyof KpiRow["refs"]][] = [
     ["Revenue", money(f.revenue), "revenue"],
     ["Labor cost", money(f.labor_cost), "labor_cost"],
-    ["Gross margin", f.gross_margin_pct === "" || Number(f.revenue) !== 0 ? pct(f.gross_margin_pct) : "No revenue", "gross_margin"],
+    ["Gross margin", f.gross_margin_pct === "" || Number(f.revenue) !== 0 ? pct(f.gross_margin_pct) : "No revenue", "gross_margin_pct"],
     ["Unbilled coverage", money(f.unbilled_coverage_dollars), "unbilled_coverage_dollars"],
-    ["Call-out rate", f.scheduled_shifts ? pct(f.callout_rate) : "No shifts", "callout_shifts"],
+    ["Call-out rate", f.scheduled_shifts ? pct(f.callout_rate) : "No shifts", "callout_rate"],
     ["Dispatch fill rate", k.refs.fill_rate?.length ? pct(f.fill_rate) : "No postings", "fill_rate"],
-    ["Overtime", `${Number(f.overtime_hours)} h · ${money0(f.overtime_dollars)}`, "overtime_hours"],
+    ["Overtime hours", `${Number(f.overtime_hours)} h`, "overtime_hours"],
+    ["Overtime wages", money(f.overtime_dollars), "overtime_dollars"],
   ];
   return <section className="ops-panel"><h2>Monthly figures</h2>
-    <div className="ledger-rows">{metrics.map(([label, value, key]) => <button key={key} onClick={() => onOpen(
-      `${k.building} · ${label}`, key === "callout_shifts" ? [...(k.refs[key] ?? []), ...(k.refs.scheduled_shifts ?? [])] : k.refs[key] ?? [], kpiProof(k, key)
-    )}><span>{label}</span><strong>{value}</strong><Icon name="link" size={12}/></button>)}</div>
+    <div className="ledger-rows">{metrics.map(([label, value, key]) => <button key={key} aria-haspopup="dialog" aria-label={`${k.building}, ${label}, ${value}. View calculation and sources`} onClick={() => onOpen(
+      `${k.building} · ${label}`, key === "callout_rate" ? [...(k.refs.callout_shifts ?? []), ...(k.refs.scheduled_shifts ?? [])] : k.refs[key === "gross_margin_pct" ? "gross_margin" : key] ?? [], kpiProof(k, key)
+    )}><span>{label}</span><strong>{value}</strong><InfoMark/></button>)}</div>
   </section>;
 }
 
@@ -40,8 +43,8 @@ function BuildingDirectory({ rows, current, select, onOpen }: { rows: KpiRow[]; 
     <table><thead><tr><th>Building</th><th>Roster</th><th>Unbilled</th></tr></thead>
       <tbody>{rows.map(r => <tr key={r.building} className={r.building === current ? "selected" : ""}>
         <td><button translate="no" aria-pressed={r.building === current} onClick={() => select(r.building)}>{r.building}</button></td>
-        <td><button className={r.figures.headcount_variance < 0 ? "deficit" : ""} aria-label={`${r.building} staffing records`} onClick={() => onOpen(`${r.building} · staffing`, r.refs.headcount_variance ?? [], kpiProof(r, "headcount_variance"))}>{r.figures.active_headcount} / {r.figures.contracted_headcount}</button></td>
-        <td><button aria-label={`${r.building} unbilled coverage records`} onClick={() => onOpen(`${r.building} · unbilled coverage`, r.refs.unbilled_coverage_dollars ?? [], kpiProof(r, "unbilled_coverage_dollars"))}>{money(r.figures.unbilled_coverage_dollars)}</button></td>
+        <td><button aria-haspopup="dialog" className={r.figures.headcount_variance < 0 ? "metric-figure deficit" : "metric-figure"} aria-label={`${r.building} staffing records`} onClick={() => onOpen(`${r.building} · staffing`, r.refs.headcount_variance ?? [], kpiProof(r, "headcount_variance"))}>{r.figures.active_headcount} / {r.figures.contracted_headcount}<InfoMark/></button></td>
+        <td><button className="metric-figure" aria-haspopup="dialog" aria-label={`${r.building} unbilled coverage records`} onClick={() => onOpen(`${r.building} · unbilled coverage`, r.refs.unbilled_coverage_dollars ?? [], kpiProof(r, "unbilled_coverage_dollars"))}>{money(r.figures.unbilled_coverage_dollars)}<InfoMark/></button></td>
       </tr>)}</tbody>
     </table>
     <p className="table-note">Roster shows active employees / contracted posts.</p>
@@ -56,6 +59,10 @@ function Roster({ view, onOpen, journeyFor }: { view: ShiftView; onOpen: OpenRef
   const groups = { all: view.rows, exceptions: view.rows.filter(exception), covering: view.rows.filter(row => row.role === "covering") };
   const term = query.trim().toLowerCase();
   const shown = groups[filter].filter(row => [row.employee_name, row.employee_id, row.posting_id, row.code, row.why].some(v => v?.toLowerCase().includes(term)) || !term);
+  const selected = expanded && shown.includes(expanded) ? expanded : null;
+  useScreenScope("roster", { filter, contracted: view.contracted, on_post: view.on_post,
+    employee_id: selected?.employee_id, posting_id: selected?.posting_id, status: selected?.status,
+    ...searchResults(term, shown, "matching_roster_ids", row => row.employee_id ?? row.posting_id) });
   const shiftLabel = view.shift === "DAY" ? "Day shift" : "Night shift";
   return <Card flush title="Shift roster" className="roster-panel exec-roster people-roster"
     sub={`${shortDate(view.date)} · ${shiftLabel} · ${view.shift === "DAY" ? "07:00–15:00" : "16:00–00:00 next day"}`}>
@@ -178,10 +185,12 @@ export function Buildings({ selected, select, onOpen, onJourney }: { selected: s
         const hasDays = day && daysLoaded === k.building && days.length > 0;
         return (
           <div className="ops-workspace site-operations">
+            <ScreenScope section="buildings" fields={{ building: k.building, client: k.client,
+              date: hasDays ? day : undefined, shift: hasDays ? shift : undefined }}/>
             <header className="site-header">
               <div><div className="site-client">{k.client}</div><h1 translate="no">{k.building}</h1>
                 <p>{k.pricing === "COST_PLUS" ? "Cost-plus agreement" : "Fixed monthly fee"}<span>·</span>
-                  <button onClick={() => onOpen(`${k.building} · contracted posts`, k.refs.contracted_headcount ?? [], kpiProof(k, "contracted_headcount"))}>{k.figures.contracted_headcount} contracted posts <Icon name="link" size={12}/></button>
+                  <button aria-haspopup="dialog" aria-label={`${k.building}, ${k.figures.contracted_headcount} contracted posts. View calculation and sources`} onClick={() => onOpen(`${k.building} · contracted posts`, k.refs.contracted_headcount ?? [], kpiProof(k, "contracted_headcount"))}>{k.figures.contracted_headcount} contracted posts <InfoMark/></button>
                 </p>
               </div>
               {picker}

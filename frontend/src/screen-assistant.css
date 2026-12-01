@@ -1,0 +1,41 @@
+.screen-assistant {position:fixed;z-index:60;right:max(22px,env(safe-area-inset-right));bottom:max(19px,env(safe-area-inset-bottom));font-family:var(--sans,inherit);color:var(--ink);text-align:left}
+.screen-assistant .assistant-launcher {display:flex;align-items:center;gap:.55rem;min-height:44px;padding:0 16px;border-radius:24px;background:var(--ink);color:var(--surface);border:1px solid var(--ink);box-shadow:0 4px 16px #13132726;font:inherit;font-weight:650;font-size:13px;cursor:pointer}
+.assistant-launcher:hover {filter:brightness(1.15)}
+.assistant-panel {width:min(404px,calc(100vw - 36px));max-height:min(640px,calc(100dvh - 44px));display:flex;flex-direction:column;overflow:hidden;border:1px solid var(--line-strong);border-radius:17px;background:var(--surface);box-shadow:0 14px 52px #15152e36}
+.assistant-panel[hidden] {display:none}
+.assistant-top {display:flex;align-items:center;gap:.6rem;padding:14px 16px;border-bottom:1px solid var(--line)}
+.assistant-top h2 {flex:1;margin:0;font:650 16px/1.2 var(--sans,system-ui)}
+.assistant-top button {border:0;background:transparent;color:var(--ink);font-size:22px;width:36px;height:36px;cursor:pointer;border-radius:8px}
+.assistant-top button:hover,.screen-starter button:hover {background:var(--surface-2)}
+.assistant-symbol {display:grid;place-items:center;width:31px;height:31px;background:var(--accent-soft);color:var(--accent-ink);border-radius:10px}
+.assistant-scope {padding:11px 16px;background:var(--surface-2);font-size:12px;flex:none;max-height:26dvh;overflow:auto}
+.assistant-scope summary {display:flex;align-items:center;gap:7px;cursor:pointer;list-style:none}
+.assistant-scope summary::-webkit-details-marker {display:none}
+.assistant-scope summary>span:first-child,.assistant-scope dt {color:var(--muted)}
+.assistant-scope .scope-more {margin-left:auto}
+.assistant-scope .assistant-site {overflow:hidden;text-overflow:ellipsis;white-space:nowrap;color:var(--accent-ink)}
+.assistant-scope dl {display:grid;gap:3px;margin:.65rem 0 0}
+.assistant-scope dl div {display:grid;grid-template-columns:5rem 1fr;gap:.45rem}
+.assistant-scope dd {margin:0;overflow-wrap:anywhere}
+.screen-chat {min-height:0;display:flex;flex-direction:column;font-size:13px}
+.screen-chat .chat-log {min-height:0;overflow:auto;overscroll-behavior:contain;display:grid;gap:16px;padding:15px;scrollbar-width:thin}
+.screen-chat .analytics-turn {min-width:0;display:grid;gap:8px}
+.screen-chat .bubble-q {justify-self:end;background:var(--accent-soft);color:var(--ink);padding:8px 11px;border-radius:12px 12px 2px 12px;max-width:90%;overflow-wrap:anywhere}
+.screen-chat .bubble-q small {display:block;font-size:10px;color:var(--accent-ink)}
+.screen-chat .analytics-answer {min-width:0;padding:0;border:0;background:transparent}
+.screen-chat .analytics-composer {flex:none;margin:0;padding:12px;border-top:1px solid var(--line)}
+.screen-chat .ask-bar {display:flex;gap:8px;padding:0;margin:0;box-shadow:none;border:0}
+.screen-chat .ask-bar input {flex:1;min-width:0;padding:10px;border:1px solid var(--line-strong);border-radius:8px;font-size:14px}
+.screen-chat .ask-bar button {flex:none}
+.screen-chat .screen-next-question {display:block;margin:0 0 9px;text-align:start;line-height:1.4}
+.screen-chat .reply-context {margin:0 0 8px;font-size:12px}
+.screen-starter {padding:20px 14px}
+.screen-starter button {display:flex;align-items:center;gap:12px;width:100%;text-align:left;font:inherit;line-height:1.5;color:var(--ink);background:var(--surface);border:1px solid var(--line);border-radius:10px;padding:12px;cursor:pointer}
+.screen-starter svg {flex:none;color:var(--accent-ink);margin-left:auto}
+.shell .main,.drawer .drawer-body {padding-bottom:max(80px,env(safe-area-inset-bottom))}
+@media(max-width:600px) {
+  .screen-assistant {right:max(10px,env(safe-area-inset-right));bottom:max(10px,env(safe-area-inset-bottom))}
+  .assistant-panel {width:calc(100vw - 20px);max-height:calc(100dvh - 22px)}
+  .screen-chat .ask-bar input {font-size:16px}
+}
+@media print {.screen-assistant {display:none}}

@@ -7,6 +7,20 @@
 .metric-guide dd {margin:0;min-width:0;overflow-wrap:anywhere}
 .metric-guide dd small,.metric-guide dd a {display:block}
 .metric-guide dd a,.metric-ask {color:var(--accent-ink);font-weight:600;text-underline-offset:3px;font-size:.81rem}
+.metric-evidence-status { display:flex; flex-wrap:wrap; align-items:baseline; gap:.22rem .6rem; margin:.75rem 0; padding:.55rem .7rem; border-inline-start:3px solid var(--accent-ink); background:var(--surface-2); font-size:.81rem; }
+.metric-evidence-status small { font-size:.76rem; color:var(--muted); }
+.metric-evidence-status strong { font-weight:650; }
+.metric-evidence-status span { color:var(--muted); }
+.metric-evidence-status p { width:100%; margin:.1rem 0 0; line-height:1.45; }
+.metric-guide dl>.metric-definition { display:block; margin-bottom:.32rem; }
+.metric-guide .metric-definition>dt { font-weight:650; color:var(--ink); margin-bottom:.35rem; }
+.metric-definition .official-definition { font-size:.88rem; line-height:1.55; }
+.metric-definition .official-definition pre { padding:.45rem .6rem; border-inline-start:2px solid var(--line); background:var(--surface-2); }
+.official-definition > * {margin:0 0 .45rem}
+.official-definition pre {font:inherit;font-family:monospace;white-space:pre-wrap;overflow-wrap:anywhere}
+.official-definition table {width:100%;border-collapse:collapse;font:inherit}
+.official-definition th,.official-definition td {text-align:left;vertical-align:top;padding:.2rem .4rem;border-bottom:1px solid var(--line)}
+.official-definition th:first-child,.official-definition td:first-child {padding-left:0}
 .metric-ask:focus-visible,.metric-guide a:focus-visible,.answer-inline-source:focus-visible {outline:2px solid currentColor;outline-offset:3px}
 .metric-calculation>strong {font-size:1.65rem;margin-top:.4rem;display:block;font-variant-numeric:tabular-nums}
 .metric-equation,.metric-calculation summary,.metric-parts {font-size:.84rem}

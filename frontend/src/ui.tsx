@@ -1,5 +1,6 @@
 import { ReactNode, useEffect, useId, useRef, useState } from "react";
 import { MetricProof, Ref } from "./api";
+import { registerAssistantDrawer } from "./assistantHost";
 
 export type OpenRefs = (title: string, refs: Ref[], proof?: MetricProof) => void;
 
@@ -152,7 +153,9 @@ export function Drawer({ onClose, wide, head, children }: { onClose: () => void;
     const node = dialog.current!;
     const previous = document.activeElement;
     node.showModal();
+    const unregister = registerAssistantDrawer(node);
     return () => {
+      unregister();
       node.close();
       if (previous instanceof HTMLElement && previous.isConnected) previous.focus({ preventScroll: true });
     };

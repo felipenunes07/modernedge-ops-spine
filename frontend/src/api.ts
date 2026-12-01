@@ -152,9 +152,12 @@ export type Absence = {
 
 export type ExceptionRow = { id: number; source: string; record_ref: string; issue: string; action_taken: string; confidence: number; refs?: Ref[] | null };
 
-export type SourceRecord = { source: string; ref: string; data: Record<string, unknown> };
+export type SourceRecord = { source: string; ref: string; data: Record<string, unknown>; open_amount?: string | null };
 
-export type ChatAnswer = { answerable: boolean; answer: string; citations: Ref[]; rejected_citations: Ref[]; queries: string[] };
+export type CitedValue = {text:string; context:string; refs:Ref[]};
+export type ChatAnswer = { answerable: boolean; answer: string; citations: Ref[]; rejected_citations: Ref[]; queries: string[]; method?:"record_lookup"; verified_values?:CitedValue[] };
+export type ScreenLookup = "unbilled_postings" | "payroll_receipts";
+export type ChatScreen = {page:string; period:string|null; scope:Record<string,Record<string,string|number|boolean|string[]>>};
 
 async function req<T>(path: string, init?: RequestInit): Promise<T> {
   const res = await fetch(path, { headers: { "content-type": "application/json" }, ...init });
@@ -167,6 +170,9 @@ export const api = {
   run: () => req<RunInfo>("/api/run"),
   kpis: () => req<{ buildings: KpiRow[]; ar_aging: ArBucket[]; clients: Client[] }>("/api/kpis"),
   coverage: () => req<Coverage[]>("/api/coverage"),
+  scheduledShifts: () => req<{building:string; period:string; scheduled_shifts:number; documented_shifts:number;
+    reconciled:boolean; employees:{employee_id:string; name:string|null; shift:string|null; counted:boolean; dates:string[]; refs:Ref[]}[]}[]>(
+    "/api/kpis/scheduled-shifts"),
   buildings: () => req<{ name: string; client: string; pricing: string; day_posts: number; night_posts: number }[]>("/api/buildings"),
   days: (b: string) => req<DaySummary[]>(`/api/buildings/${encodeURIComponent(b)}/days`),
   shift: (b: string, day: string, shift: string) =>
@@ -180,7 +186,7 @@ export const api = {
     }),
   absences: () => req<Absence[]>("/api/absences"),
   exceptions: () => req<ExceptionRow[]>("/api/exceptions"),
-  chat: (question: string) => req<ChatAnswer>("/api/chat", { method: "POST", body: JSON.stringify({ question }) }),
+  chat: (question: string, screen?: ChatScreen, lookup?:ScreenLookup) => req<ChatAnswer>("/api/chat", { method: "POST", body: JSON.stringify({question,screen,lookup}) }),
 };
 
 export const money = (v: string | number) =>

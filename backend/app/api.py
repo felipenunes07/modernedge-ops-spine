@@ -3,6 +3,7 @@
 from datetime import date, datetime
 from decimal import Decimal
 from types import SimpleNamespace
+from typing import Literal
 
 import psycopg
 from fastapi import FastAPI, HTTPException
@@ -11,6 +12,7 @@ from psycopg.rows import dict_row
 from pydantic import BaseModel
 
 from . import chat
+from . import screen_lookup
 from .closeout import router as close_router
 from .definitions import router as definitions_router
 from .run_control import router as runs_router
@@ -21,6 +23,7 @@ from .clients import PayrollClient
 from .config import Settings
 from .payroll_writer import Audit, PayrollWriter, Submission, absence_key
 from .store import Store
+from .scheduled_shifts import scheduled_shift_evidence
 from .wage_variance import explain_wage_checks
 
 settings = Settings()
@@ -78,6 +81,11 @@ def kpis():
             "clients": q("SELECT * FROM client ORDER BY name"), "departments": q("SELECT * FROM department ORDER BY code")}
 
 
+@app.get("/api/kpis/scheduled-shifts")
+def scheduled_shifts():
+    return scheduled_shift_evidence(q)
+
+
 @app.get("/api/buildings")
 def buildings():
     return q("SELECT name, client, pricing, coverage_billable, backup_template, day_posts, night_posts FROM building "
@@ -107,7 +115,12 @@ def building_days(name: str):
 
 @app.get("/api/sources/{source}/{ref:path}")
 def source_record(source: str, ref: str):
-    rows = q("SELECT source, ref, data FROM source_record WHERE source = %s AND ref = %s", [source, ref])
+    if source == "pipeline_run":
+        item = screen_lookup.run_record(ref)
+        if item:
+            return item
+        raise HTTPException(404, "No such execution")
+    rows = stored_sources([(source, ref)])
     if not rows:
         raise HTTPException(404, f"no {source} record {ref}")
     return rows[0]
@@ -117,13 +130,33 @@ class RefList(BaseModel):
     refs: list[dict]
 
 
+def stored_sources(pairs):
+    # Keep the original document unchanged. Its independently stored balance can
+    # differ from the face amount after a payment has been applied.
+    rows = q("""
+        SELECT s.source, s.ref, s.data, a.open_amount::text AS open_amount
+        FROM source_record s
+        LEFT JOIN ar_item a ON s.source='ar_document'
+          AND a.entity=s.data->>'entity' AND a.doc_no=s.data->>'doc_no'
+        WHERE (s.source, s.ref) IN (SELECT * FROM unnest(%s::text[], %s::text[]))
+        """, [[p[0] for p in pairs], [p[1] for p in pairs]])
+    for row in rows:
+        balance = row.pop("open_amount")
+        if row["source"] == "ar_document":
+            row["open_amount"] = balance
+    return rows
+
+
 @app.post("/api/sources/batch")
 def source_batch(body: RefList):
     pairs = [(r.get("source", ""), r.get("ref", "")) for r in body.refs][:500]
     if not pairs:
         return []
-    return q("SELECT source, ref, data FROM source_record WHERE (source, ref) IN "
-             "(SELECT * FROM unnest(%s::text[], %s::text[]))", [[p[0] for p in pairs], [p[1] for p in pairs]])
+    rows = stored_sources(pairs)
+    for key in dict.fromkeys(ref for source, ref in pairs if source == "pipeline_run"):
+        if item := screen_lookup.run_record(key):
+            rows.append(item)
+    return rows
 
 
 @app.get("/api/absences")
@@ -244,24 +277,36 @@ def exceptions():
              "FROM exception e ORDER BY e.confidence, e.source")
 
 
-@app.get("/api/coverage")
-def coverage(building: str | None = None):
+def _coverage_rows(where, params, order):
     sql = """SELECT c.*, s.data AS stored_terms FROM coverage c
              LEFT JOIN source_record s ON s.source = 'contract' AND s.ref = c.building"""
-    sql += (" WHERE c.building = %s" if building else "") + " ORDER BY c.date, c.posting_id"
-    rows = q(sql, [building] if building else [])
+    rows = q(sql + where + order, params)
     for row in rows:
         row["calculation"] = stored_calculation(row, row.pop("stored_terms"))
     return rows
 
 
+@app.get("/api/coverage")
+def coverage(building: str | None = None):
+    return _coverage_rows(" WHERE c.building = %s" if building else "", [building] if building else [],
+                          " ORDER BY c.date, c.posting_id")
+
+
 class Question(BaseModel):
     question: str
+    screen: chat.ScreenContext | None = None
+    lookup: Literal["unbilled_postings", "payroll_receipts"] | None = None
 
 
 @app.post("/api/chat")
 def ask(body: Question):
-    return chat.ask(settings, body.question[:2000])
+    if body.lookup:
+        if body.screen is None:
+            raise HTTPException(422, "Choose a screen for this lookup.")
+        if body.lookup == "unbilled_postings":
+            return screen_lookup.unbilled_postings(body.screen,q)
+        return screen_lookup.payroll_receipts(body.screen)
+    return chat.ask(settings, body.question[:2000], body.screen)
 
 
 SHIFT_START = {"DAY": "07:00", "NIGHT": "16:00"}
@@ -285,8 +330,8 @@ def journey(absence_id: int):
         notice_hours = round(elapsed(a["received_at"], start).total_seconds() / 3600, 2)
     employee = q("SELECT * FROM employee WHERE id = %s", [a["employee_id"]]) if a["employee_id"] else []
     building = q("SELECT * FROM building WHERE name = %s", [a["building"]]) if a["building"] else []
-    coverage = q("SELECT * FROM coverage WHERE (absent_employee_id = %s AND date = %s) OR posting_id = %s "
-                 "ORDER BY posting_id", [a["employee_id"], a["date"], a["posting_id"]])
+    coverage = _coverage_rows(" WHERE (c.absent_employee_id = %s AND c.date = %s) OR c.posting_id = %s",
+                              [a["employee_id"], a["date"], a["posting_id"]], " ORDER BY c.posting_id")
     invoices = [record("invoice_line", c["invoice_ref"]) for c in coverage if c["invoice_ref"]]
     key = absence_key(a["source"], a["source_ref"], a["date"].isoformat() if a["date"] else "", a["payroll_id"] or "")
     payroll_log = q("SELECT at, data FROM audit_log WHERE data->>'key' = %s OR data->'body'->>'note' LIKE %s "

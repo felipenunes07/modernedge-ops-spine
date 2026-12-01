@@ -1,4 +1,5 @@
 import { useState, type ReactNode } from "react";
+import { useScreenScope } from "./useScreenScope";
 import { Absence, ArBucket, api, MetricProof, kpiProof, KpiRow, Ref, RunInfo } from "./api";
 import { MonthlyFindings } from "./MonthlyFindings";
 import { payrollOutcome } from "./Absences";
@@ -7,6 +8,7 @@ import { KpiTable } from "./KpiTable";
 import { Casebook } from "./Casebook";
 import { DailyChart, PortfolioHeader, HeroStat } from "./Story";
 import { Card, Code, CODE_LABEL, Icon, money, money0, OpenRefs, pct, SourcesLink, useTip } from "./ui";
+import { InfoAction, InfoMark, MetricHelp } from "./MetricInfo";
 import { Loadable, useLoad } from "./useLoad";
 
 type Nav = { building: (name: string) => void; absences: (filter: { building?: string; date?: string; code?: string }) => void; journey: (id: number) => void };
@@ -50,15 +52,15 @@ function MoneyFlow({ rows, onOpen, go }: { rows: KpiRow[]; onOpen: OpenRefs; go:
           <small>{row.pricing === "COST_PLUS" ? "Cost plus" : "Fixed fee"} · {row.client}</small></button>
         <div className="exec-finance-measures">{measures.map(([key,label]) => {
           const raw = f[key], value = n(raw);
-          return <button key={key} aria-label={`${row.building}, ${label}, ${money(raw)}. View sources`}
+          return <button key={key} aria-haspopup="dialog" aria-label={`${row.building}, ${label}, ${money(raw)}. View calculation and sources`}
             onClick={() => onOpen(`${row.building} · ${label} · ${money(raw)}`, row.refs[key] ?? [], kpiProof(row, key))}>
             <span className="exec-finance-track" aria-hidden="true">{raw !== "" && <i className={key === "revenue" ? "seg-margin" : "seg-labor"}
               style={{left: `${(Math.min(0,value) - low) / span * 100}%`, width: `${Math.abs(value) / span * 100}%`}}/>}</span>
-            <span>{raw === "" ? "Pending" : money0(raw)}</span>
+            <span className="metric-figure">{raw === "" ? "Pending" : money0(raw)}<InfoMark/></span>
           </button>;
         })}</div>
-        <button className="figure exec-gross-profit" onClick={() => onOpen(`${row.building} · gross profit`, row.refs.gross_margin ?? [], kpiProof(row, "gross_margin"))}>
-          {f.gross_margin === "" ? "Pending" : money(f.gross_margin)}
+        <button className="figure exec-gross-profit" aria-haspopup="dialog" aria-label={row.building + " gross profit calculation and sources"} onClick={() => onOpen(`${row.building} · gross profit`, row.refs.gross_margin ?? [], kpiProof(row, "gross_margin"))}>
+          <span className="metric-figure">{f.gross_margin === "" ? "Pending" : money(f.gross_margin)}<InfoMark/></span>
           <small>{f.gross_margin_pct === "" ? "Shared department" : n(f.revenue) ? `${pct(f.gross_margin_pct)} margin` : "No revenue"}</small>
         </button>
       </div>;
@@ -85,7 +87,7 @@ function Attention({ alerts, onOpen, go }: { alerts: Alert[]; onOpen: OpenRefs; 
               }}>{a.title}<Icon name="arrow" size={12}/></button> : a.title}</div>
               <div className="alert-sub">{a.sub}</div>
             </div>
-            {a.refs.length > 0 ? <SourcesLink title={a.title} refs={a.refs} onOpen={(title, refs) => onOpen(title, refs, a.proof)} /> : null}
+            {a.proof ? <InfoAction label={a.title} onClick={() => onOpen(a.title,a.refs,a.proof)}/> : a.refs.length > 0 ? <SourcesLink title={a.title} refs={a.refs} onOpen={(title, refs) => onOpen(title, refs, a.proof)} /> : null}
           </li>
         ))}
         {alerts.length === 0 && <li className="empty">Nothing needs attention.</li>}
@@ -102,7 +104,7 @@ function StaffingTable({ rows, go, onOpen }: { rows: KpiRow[]; go: Nav; onOpen: 
       <thead><tr><th>Building</th><th className="r">Active / contract</th><th className="r">Staffing gap</th><th className="r">Dispatch fill</th><th className="r">Overtime</th></tr></thead>
       <tbody>{ordered.map(r => {
         const f = r.figures;
-        const cell = (label: string, key: keyof KpiRow["refs"], value: string) => <button className="figure" onClick={() => onOpen(`${r.building} · ${label}`, r.refs[key] ?? [], kpiProof(r, key))}>{value}</button>;
+        const cell = (label: string, key: keyof KpiRow["refs"], value: string) => <button className="figure metric-figure" aria-haspopup="dialog" aria-label={r.building + ", " + label + ", " + value + ". View calculation and sources"} onClick={() => onOpen(`${r.building} · ${label}`, r.refs[key] ?? [], kpiProof(r, key))}>{value}<InfoMark/></button>;
         const delta = f.headcount_variance;
         return <tr key={r.building}>
           <td><button className="building-name" onClick={() => go.building(r.building)}><strong>{r.building}</strong></button></td>
@@ -182,7 +184,7 @@ function Receivables({ ar, onOpen }: { ar: ArBucket[]; onOpen: OpenRefs }) {
           {ar.map((b, i) => (
             <tr key={b.bucket}>
               <td><span className="legend"><span><i style={{ background: tones[i] }} />{BUCKET_LABEL[b.bucket] ?? b.bucket}</span></span></td>
-              <td className="r"><button className="figure" onClick={() => onOpen(`Receivables ${BUCKET_LABEL[b.bucket]}: ${money(b.open_amount)}`, b.refs ?? [], {kind:"figure",metric:"ar_aging",value:b.open_amount,scope:BUCKET_LABEL[b.bucket]})}>{money(b.open_amount)}</button></td>
+              <td className="r"><button className="figure metric-figure" aria-haspopup="dialog" aria-label={BUCKET_LABEL[b.bucket] + " receivables. View calculation and sources"} onClick={() => onOpen(`Receivables ${BUCKET_LABEL[b.bucket]}: ${money(b.open_amount)}`, b.refs ?? [], {kind:"figure",metric:"ar_aging",value:b.open_amount,scope:BUCKET_LABEL[b.bucket]})}>{money(b.open_amount)}<InfoMark/></button></td>
               <td className="r muted small">{total ? pct(b.open_amount / total, 0) : ""}</td>
             </tr>
           ))}
@@ -203,6 +205,7 @@ export function Overview({ run, onOpen, go, slug }: { run: RunInfo | null; onOpe
   const kpis = useLoad(api.kpis);
   const absences = useLoad(api.absences);
   const monthName = run ? new Date(run.period + "-15T12:00").toLocaleDateString("en-US", { month: "long", year: "numeric" }) : "";
+  useScreenScope("overview", { tab: section, period: run?.period, building_count: kpis.data?.buildings.length });
   const portfolioNav = <nav className="analysis-nav" aria-label="Portfolio analysis">
     {sections.map(item => <button key={item.label} aria-pressed={section === item.label}
       onClick={() => { location.hash = item.slug ? "/overview/" + item.slug : "/overview"; }}>{item.label}</button>)}
@@ -246,22 +249,22 @@ export function Overview({ run, onOpen, go, slug }: { run: RunInfo | null; onOpe
                 <div className="exec-findings"><MonthlyFindings onOpen={onOpen}/><details className="exec-alerts-disclosure"><summary>All portfolio alerts ({alerts.length})</summary><Attention alerts={alerts} onOpen={onOpen} go={go}/></details></div>
               </div>
               <section className="exec-position exec-four-measures" aria-label="Portfolio operating position">
-                <button onClick={() => onOpen("Portfolio dispatch fill rate", refs("fill_rate"), {kind:"operations",metric:"fill_rate"})}>
-                  <span>Dispatch fill rate</span><strong>{!dispatchCountsKnown ? "View rate" : eligiblePostings ? pct(filledPostings / eligiblePostings) : "No postings"}</strong>
-                  <small>{dispatchCountsKnown ? filledPostings + " of " + eligiblePostings + " eligible postings" : "Inspect dispatch postings"}</small><Icon name="link" size={13}/>
+                <button aria-haspopup="dialog" aria-label="Dispatch fill rate. View calculation and sources" onClick={() => onOpen("Portfolio dispatch fill rate", refs("fill_rate"), {kind:"operations",metric:"fill_rate"})}>
+                  <span className="metric-inline-label">Dispatch fill rate <InfoMark/></span><strong>{!dispatchCountsKnown ? "View rate" : eligiblePostings ? pct(filledPostings / eligiblePostings) : "No postings"}</strong>
+                  <small>{dispatchCountsKnown ? filledPostings + " of " + eligiblePostings + " eligible postings" : "Inspect dispatch postings"}</small>
                 </button>
-                <button onClick={() => { location.hash = "/overview/workforce"; }}>
+                <div className="metric-with-help"><button onClick={() => { location.hash = "/overview/workforce"; }}>
                   <span>Staffing shortfall</span><strong>{shortages} {shortages === 1 ? "post" : "posts"}</strong>
-                  <small>{understaffed.length} of {rows.length} buildings below contract</small><Icon name="arrow" size={14}/>
+                  <small>{understaffed.length} of {rows.length} buildings below contract</small>
+                </button><MetricHelp label="Staffing shortfall" value={shortages + " posts"} definition={`For each building below contract, subtract its active permanent staff from its contracted posts. Add those gaps across the ${understaffed.length} affected buildings. Surplus posts at other sites do not offset these shortages.`} refs={understaffed.flatMap(r => r.refs.headcount_variance ?? [])} onOpen={onOpen}/></div>
+                <button aria-haspopup="dialog" aria-label="Overtime wages. View calculation and sources" onClick={() => onOpen("Portfolio overtime wages", refs("overtime_dollars"), {kind:"figure", metric:"overtime_dollars", value:sum("overtime_dollars")})}>
+                  <span className="metric-inline-label">Overtime wages <InfoMark/></span><strong>{money0(sum("overtime_dollars"))}</strong>
+                  <small>{sum("overtime_hours")} coverage hours</small>
                 </button>
-                <button onClick={() => onOpen("Portfolio overtime wages", refs("overtime_dollars"), {kind:"figure", metric:"overtime_dollars", value:sum("overtime_dollars")})}>
-                  <span>Overtime wages</span><strong>{money0(sum("overtime_dollars"))}</strong>
-                  <small>{sum("overtime_hours")} coverage hours</small><Icon name="link" size={13}/>
-                </button>
-                <button onClick={() => { location.hash = "/overview/financials"; }}>
+                <div className="metric-with-help"><button onClick={() => { location.hash = "/overview/financials"; }}>
                   <span>Past-due receivables</span><strong>{money0(overdue)}</strong>
-                  <small>Net balance after the due date</small><Icon name="arrow" size={14}/>
-                </button>
+                  <small>Net balance after the due date</small>
+                </button><InfoAction label="past-due receivables" onClick={()=>onOpen("Past-due receivables",pastDue.flatMap(b=>b.refs),{kind:"figure",metric:"ar_aging",value:overdue,scope:"All past-due age bands"})}/></div>
               </section>
               <Comparison rows={rows} onOpen={onOpen} onBuilding={go.building} />
             </>}

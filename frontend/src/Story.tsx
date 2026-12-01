@@ -1,6 +1,7 @@
 import { useState } from "react";
 import { Absence, MetricProof, Ref } from "./api";
-import { Icon, OpenRefs, PAID, shortDate } from "./ui";
+import { OpenRefs, PAID, shortDate } from "./ui";
+import { InfoMark } from "./MetricInfo";
 
 export type HeroStat = { label: string; value: string; sub: string; tone?: "crit" | "warn" | "good"; refs: Ref[]; proof?: MetricProof; title: string };
 
@@ -12,8 +13,8 @@ export function PortfolioHeader({ month, buildings, clients, stats, onOpen }: { 
       <p>{buildings} buildings <i /> {clients} clients</p>
     </header>
     <div className="portfolio-metrics">
-      {stats.map((s) => <button key={s.label} className={`portfolio-metric ${s.tone ?? ""}`} onClick={() => onOpen(s.title, s.refs, s.proof)} title={`View sources for ${s.label}`}>
-        <span className="metric-top">{s.label}<span className="source-icon"><Icon name="link" size={13}/></span></span>
+      {stats.map((s) => <button key={s.label} className={`portfolio-metric ${s.tone ?? ""}`} onClick={() => onOpen(s.title, s.refs, s.proof)} aria-haspopup="dialog" aria-label={`${s.label}, ${s.value}. View calculation, definition and sources`} title={`View sources for ${s.label}`}>
+        <span className="metric-top">{s.label}<InfoMark/></span>
         <strong>{s.value}</strong><small>{s.sub}</small>
       </button>)}
     </div>

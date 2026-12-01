@@ -1,10 +1,14 @@
 import { useState } from "react";
+import { ScreenScope, useScreenScope, searchResults } from "./useScreenScope";
 import { CoverageCalculation } from "./FinancialExplanation";
 import { api, Coverage } from "./api";
 import { Badge, Card, Drawer, Icon, money, OpenRefs, PageHead, Person, SourcesLink, hhmm, shortDate } from "./ui";
+import { InfoMark, MetricHelp } from "./MetricInfo";
 import { Loadable, useLoad } from "./useLoad";
 
 function NoteDrawer({ c, onClose, onOpen }: { c: Coverage; onClose: () => void; onOpen: OpenRefs }) {
+  useScreenScope("billing_record", { building: c.building, date: c.date, shift: c.shift, posting_id: c.posting_id,
+    invoice_ref: c.invoice_ref, billable: c.billable, invoiced_amount: c.invoiced_amount, status: c.status });
   const amount = (value: number | null) => value === null ? "Unavailable" : money(value);
   return (
     <Drawer onClose={onClose} head={<><div className="eyebrow">Backup note</div><h2>{c.posting_id} · {c.building}</h2></>}>
@@ -63,6 +67,10 @@ export function Billing({ onOpen, initialSite = "" }: { onOpen: OpenRefs; initia
         const shown = [...groups[only]].sort((a,b) => order === "date" ? b.date.localeCompare(a.date) || a.posting_id.localeCompare(b.posting_id) : Number(b.billable) - Number(a.billable) || a.date.localeCompare(b.date));
         return (
           <div className="task-page billing-page">
+            <ScreenScope section="billing" fields={{ building: site, filter: only, status: labels[only], sort: order,
+              filtered_billable_shifts: rows.length,
+              unbilled_shifts: unbilled.length, unbilled_dollars: Number(unbilledAmt.toFixed(2)),
+              ...searchResults(query, shown, "matching_posting_ids", r => r.posting_id) }}/>
             <PageHead title="Coverage billing" />
             <div className="ledger-toolbar"><input type="search" aria-label="Search coverage records" placeholder="Search posting, invoice or employee" value={query} onChange={e=>setQuery(e.target.value)}/>
               <select aria-label="Billing building" value={site} onChange={e=>setSite(e.target.value)}><option value="">All buildings</option>{site && !sites.includes(site) && <option value={site}>{site}</option>}{sites.map(name=><option key={name} value={name} translate="no">{name}</option>)}</select>
@@ -71,11 +79,13 @@ export function Billing({ onOpen, initialSite = "" }: { onOpen: OpenRefs; initia
             <div className="report-spread">
               <section className="report-lead">
                 <h2>Awaiting invoice</h2>
-                <button className="lead-value" onClick={() => onOpen("Coverage awaiting invoice", unbilled.map(r => ({source:"dispatch_posting",ref:r.posting_id})), {kind:"coverage", amount:unbilledAmt, building:site || undefined, scope:query.trim() ? (site || "All buildings") + " · billing search " + query.trim() : undefined})}>{money(unbilledAmt)} <Icon name="link" size={15}/></button>
+                <button className="lead-value" aria-haspopup="dialog" aria-label={`${money(unbilledAmt)} awaiting invoice. View calculation and sources`} onClick={() => onOpen("Coverage awaiting invoice", unbilled.map(r => ({source:"dispatch_posting",ref:r.posting_id})), {kind:"coverage", amount:unbilledAmt, building:site || undefined, scope:query.trim() ? (site || "All buildings") + " · billing search " + query.trim() : undefined})}>{money(unbilledAmt)} <InfoMark/></button>
                 <p>{unbilled.length} of {rows.length} billable shifts have no matching invoice line.</p>
                 <div className="balance-foot">
-                  <button onClick={() => onOpen("Contract value of billable shifts", rows.map(r => ({source:"dispatch_posting",ref:r.posting_id})))}><small>Contract value</small><strong>{rows.some(r => r.billable === null) ? "Incomplete" : money(total)}</strong></button>
-                  <button onClick={() => onOpen("Matched invoice amounts", billed.map(r => ({source:"invoice_line",ref:r.invoice_ref!})))}><small>On matched invoices</small><strong>{missingAmounts ? "Incomplete" : money(issued)}</strong></button>
+                  <div className="billing-measure metric-with-help"><button onClick={() => onOpen("Contract value of billable shifts", rows.map(r => ({source:"dispatch_posting",ref:r.posting_id})))}><small>Contract value</small><strong>{rows.some(r => r.billable === null) ? "Incomplete" : money(total)}</strong></button>
+                    <MetricHelp label="Contract value" value={rows.some(r=>r.billable === null) ? "Incomplete" : money(total)} definition={`Add the contract-calculated billable amounts across ${rows.length} coverage postings in the selected building and search. If a charge is missing, the total is incomplete.`} refs={rows.map(r=>({source:"dispatch_posting",ref:r.posting_id}))} onOpen={onOpen}/></div>
+                  <div className="billing-measure metric-with-help"><button onClick={() => onOpen("Matched invoice amounts", billed.map(r => ({source:"invoice_line",ref:r.invoice_ref!})))}><small>On matched invoices</small><strong>{missingAmounts ? "Incomplete" : money(issued)}</strong></button>
+                    <MetricHelp label="On matched invoices" value={missingAmounts ? "Incomplete" : money(issued)} definition={`Add the invoice amounts recorded for the ${billed.length} matched coverage postings in this selection. If a linked invoice amount is missing, the total is incomplete.`} refs={billed.map(r=>({source:"invoice_line",ref:r.invoice_ref!}))} onOpen={onOpen}/></div>
                 </div>
               </section>
               <section className="invoice-chart" aria-label="Contract value by building">

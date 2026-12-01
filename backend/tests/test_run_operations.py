@@ -69,9 +69,11 @@ def test_fixture_pipeline_keeps_audit_outputs_inputs_and_real_diffs(runtime):
         pytest.skip("needs local assessment inputs and offline API snapshot")
     with psycopg.connect(settings.database_url) as con:
         previous = con.execute("INSERT INTO run(period,summary) VALUES (%s,%s) RETURNING id", [
-            settings.period, Jsonb({"absences":0, "written":0, "held":0, "exceptions":1, "payroll_mode":"dry-run"})]).fetchone()[0]
+            settings.period, Jsonb({"absences":1, "written":0, "held":0, "exceptions":1, "payroll_mode":"dry-run"})]).fetchone()[0]
+        con.execute("INSERT INTO absence(source,source_ref,date) VALUES ('test','removed','2026-10-19')")
         con.execute("INSERT INTO exception(source,record_ref,issue) VALUES ('test','old','resolved issue')")
     old = run_control.detail(f"snapshot-{previous}")
+    assert not old.get("record_changes")
     assert old["started_at"] is None and old["inputs"] == [] and old["audit_url"] is None
     attempt = Attempt(settings, "cli")
     def fixture_run(s, st):
@@ -83,7 +85,13 @@ def test_fixture_pipeline_keeps_audit_outputs_inputs_and_real_diffs(runtime):
     assert stored["summary"]["absences"] == len(result.submissions)
     assert not any(d["metric"].endswith("_cents") for d in stored["diff"])
     assert stored["compared_snapshot_id"] == previous and stored["exception_changes"]["cleared"] >= 1
-    assert any(row["metric"] == "absences" and row["delta"] == len(result.submissions) for row in stored["diff"])
+    assert any(row["metric"] == "absences" and row["delta"] == len(result.submissions) - 1 for row in stored["diff"])
+    a_delta = stored["record_changes"]["absences"]
+    assert a_delta["added"] == len(result.submissions) and len(a_delta["added_records"]) == 12
+    assert a_delta["removed"] == 1 and a_delta["removed_records"] == [
+        {"source": "test", "record_ref": "removed", "date": "2026-10-19", "occurrences": 1}]
+    assert stored["record_changes"]["exceptions"]["removed_records"] == [
+        {"source": "test", "record_ref": "old", "issue": "resolved issue", "occurrences": 1}]
     ingest = run_control.latest_ingest()
     assert ingest["available"] and any(row["format"].startswith("CSV") and row["accepted"] for row in ingest["inputs"])
     assert any(row["headers"] for row in stored["inputs"] if row.get("headers"))
@@ -109,6 +117,7 @@ def test_fixture_pipeline_keeps_audit_outputs_inputs_and_real_diffs(runtime):
         return process(s, snap, FixtureReader(), FakePayroll([]), st)
     again.execute(missing_register, store)
     changes = run_control.detail(f"exec-{again.id}")
+    assert changes["record_changes"]["absences"] == {"added":0,"removed":0,"added_records":[],"removed_records":[]}
     diffs = {item["metric"]: item for item in changes["diff"]}
     for metric in ("total_revenue_cents", "unbilled_coverage_cents"):
         assert diffs[metric]["before"] == stored["summary"][metric]

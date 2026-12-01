@@ -1,11 +1,11 @@
 .pay-page .page-head { align-items:center; gap:14px; }
 .pay-page .page-head > a { text-decoration:none; white-space:nowrap; }
 .pay-metrics { display:grid; grid-template-columns:repeat(5,minmax(0,1fr)); background:var(--surface); border:1px solid var(--line); border-radius:var(--radius); overflow:hidden; }
-.pay-metrics > button { display:flex; flex-direction:column; align-items:flex-start; gap:5px; border:0; border-right:1px solid var(--line); padding:17px 16px 16px; background:none; color:var(--ink); text-align:left; }
-.pay-metrics > button:last-child { border:0; }
-.pay-metrics > button:hover { background:var(--surface-2); }
-.pay-metrics > button[aria-pressed=true] { background:var(--accent-soft); box-shadow:inset 0 -2px var(--accent); }
-.pay-metric-label { display:flex; align-items:center; gap:7px; font-size:12px; font-weight:650; line-height:1.35; }
+.pay-metrics .pay-metric-primary { display:flex; flex-direction:column; align-items:flex-start; gap:5px; border:0; border-right:1px solid var(--line); padding:17px 16px 16px; background:none; color:var(--ink); text-align:left; }
+.pay-metrics > :last-child > .pay-metric-primary { border:0; }
+.pay-metrics .pay-metric-primary:hover { background:var(--surface-2); }
+.pay-metrics .pay-metric-primary[aria-pressed=true] { background:var(--accent-soft); box-shadow:inset 0 -2px var(--accent); }
+.pay-metric-label { padding-inline-end:14px; display:flex; align-items:center; gap:7px; font-size:12px; font-weight:650; line-height:1.35; }
 .pay-dot { display:inline-block; width:7px; height:7px; border-radius:50%; flex:none; background:var(--muted); }
 .pay-dot.review { background:var(--warn); }.pay-dot.posted { background:var(--good); }.pay-dot.pending { background:var(--accent); }
 .pay-dot.simulated { background:var(--muted); }.pay-dot.failed { background:var(--crit); }
@@ -87,12 +87,12 @@ dl.pay-facts { display:grid; grid-template-columns:minmax(100px,.45fr) minmax(0,
 .pay-timeline blockquote,.pay-timeline dd { overflow-wrap:anywhere; }
 .pay-timeline .money-box small { color:var(--muted); font-size:11px; }
 @media(max-width:1050px) {
-  .pay-metrics > button { padding:14px 10px; }
+  .pay-metrics .pay-metric-primary { padding:14px 10px; }
   .pay-workspace { grid-template-columns:minmax(200px,.5fr) minmax(0,1fr); }
 }
 @media(max-width:720px) {
   .pay-metrics { grid-template-columns:repeat(auto-fit,minmax(108px,1fr)); }
-  .pay-metrics > button { box-shadow:inset 0 -1px var(--line); }
+  .pay-metrics .pay-metric-primary { box-shadow:inset 0 -1px var(--line); }
   .pay-workspace { grid-template-columns:minmax(0,1fr); gap:12px; }
   .pay-index,.pay-case { border:1px solid var(--line); border-radius:var(--radius); }
   .pay-index-list { max-height:190px; }

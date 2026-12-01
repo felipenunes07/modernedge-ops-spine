@@ -1,4 +1,5 @@
 import { useEffect, useRef, useState } from "react";
+import { ScreenScope, useScreenScope, caseSelection, searchResults } from "./useScreenScope";
 import { Absence, api, ExceptionRow, RunInfo } from "./api";
 import { payrollOutcome, sourceName } from "./Absences";
 import { confidence, ExtractionFacts, loadJourney, PayrollHistory, stamp } from "./Journey";
@@ -39,6 +40,7 @@ function CaseFile({ a, draft, onDraft, onDone, onOpen, onJourney, onReload, mode
   const blockers = [!a.payroll_id && "A payroll employee is required.", !a.date && "A resolved absence date is required.", !draft.code && "Select a payroll code.", hasOverride && !draft.note.trim() && "Explain the code override in the audit note."].filter(Boolean);
   const disabled = busy || lock || !!error;
   const codes = [...new Set([...Object.keys(CODE_LABEL), ...(a.code ? [a.code] : [])])];
+  useScreenScope("review_case", { ...caseSelection(a), tab: detail, status: payrollOutcome(a).label, category: caseType(a).label });
   const worker = a.employee_name ?? "Unidentified worker";
   const decide = async (action: Action) => {
     if (sending.current || disabled || (action === "approve" && blockers.length) || confirm !== action) return;
@@ -124,6 +126,8 @@ function DataExceptions({ records, onOpen }: { records: ExceptionRow[]; onOpen: 
   const search = q.toLowerCase().trim();
   const list = records.filter(r => [r.source, r.record_ref, r.issue, r.action_taken].some(s => s?.toLowerCase().includes(search))).sort((a,b) => (a.confidence ?? 1) - (b.confidence ?? 1) || a.id - b.id);
   const row = list.find(r => r.id === id) ?? list[0];
+  useScreenScope("review_exception", { source: row?.source, record_ref: row?.record_ref, exception_id: row?.id,
+    ...searchResults(search, list, "matching_exception_ids", item => String(item.id)) });
   return <div className="pay-workspace"><nav className="pay-index" aria-label="Data exceptions">
     <div className="pay-index-head"><h2>Data exceptions</h2><span>{list.length}</span><input type="search" aria-label="Search data exceptions" placeholder="Search issues or source records" value={q} onChange={e => setQ(e.target.value)}/><small>Lowest confidence first</small></div>
     <div className="pay-index-list">{list.map(e => <button key={e.id} aria-pressed={row?.id === e.id} onClick={() => setId(e.id)}>
@@ -169,6 +173,8 @@ export function ReviewQueue({ onOpen, onJourney, initialId, run, onDecision }: {
     const active = gone ? undefined : list.find(a => a.id === selected) ?? list[0];
     const key = active && draftKey(active);
     return <>
+      <ScreenScope section="review" fields={{ tab: section, sort: section === "absences" ? sort : undefined,
+        ...(section === "absences" ? searchResults(search, list, "matching_case_ids", a => String(a.id)) : {}) }}/>
       <nav className="analysis-nav" aria-label="Review category"><button disabled={busy} aria-pressed={section === "absences"} onClick={() => setSection("absences")}>Held absences <b>{d.absences.length}</b></button>
         <button disabled={busy} aria-pressed={section === "exceptions"} onClick={() => setSection("exceptions")}>Data exceptions <b>{d.low_confidence_exceptions.length}</b></button></nav>
       {section === "exceptions" ? <DataExceptions records={d.low_confidence_exceptions} onOpen={onOpen}/> :

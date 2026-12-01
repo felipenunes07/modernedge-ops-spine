@@ -42,6 +42,20 @@ def check(base, api, channel):
             expect(guide_element).to_contain_text(definition["formula"])
             expect(guide_element).to_contain_text(definition["basis"])
             expect(guide_element.get_by_role("link", name=re.compile("Decision log"))).to_have_attribute("href", definition["decision_url"])
+            if definition["official"]:
+                official = guide_element.locator(".official-definition")
+                body = definition["definition"]
+                for formula in re.findall(r"```[^\n]*\n(.*?)\n```", body, re.DOTALL):
+                    expect(official.locator("pre").filter(has_text=formula)).to_be_visible()
+                if metric == "unbilled_coverage_dollars":
+                    expect(official.locator("p").last).to_have_text(body.split("\n\n")[-1])
+                if metric == "ar_aging" and "|" in body:
+                    bands = [line for line in body.splitlines() if line.startswith("|")][2:]
+                    rows = official.locator("tbody tr")
+                    expect(rows).to_have_count(len(bands))
+                    for i, band in enumerate(bands):
+                        cells = [cell.strip().strip("`") for cell in band.strip("|").split("|")]
+                        expect(rows.nth(i).get_by_role("cell")).to_have_text(cells)
         def ratio(rows, top, bottom):
             a = sum(b["figures"][top] for b in rows)
             b = sum(b["figures"][bottom] for b in rows)
@@ -132,22 +146,48 @@ def check(base, api, channel):
             close()
         row.get_by_role("button",name=re.compile("^" + re.escape(site["building"] + ", Revenue,"))).click()
         page.get_by_role("link",name="Ask about this number").click()
-        q = page.get_by_label("Question",exact=True)
+        q = page.get_by_label("Question about this screen",exact=True)
         expect(q).to_have_value(re.compile(re.escape(site["building"])))
         expect(q).to_have_value(re.compile(re.escape(period)))
-        expect(page.locator("dialog[open]")).to_have_count(0)
+        expect(page.locator("dialog[open]")).to_have_count(1)
         ref = site["refs"]["revenue"][0]
         source = page.request.post(api + "/api/sources/batch", data={"refs":[ref]}).json()[0]
         cash = f'\u0024{Decimal(str(source["data"]["amount"])):,.2f}'
         answer = {"answerable":True,"answer":f'| Record | Invoice amount | Comparison |\n|---|---|---|\n| {ref["source"]}:{ref["ref"]} | {cash} | $987,654,321.99 |',
                   "citations":[ref],"rejected_citations":[],"queries":[]}
         page.route("**/api/chat", lambda route: route.fulfill(json=answer))
-        page.get_by_role("button",name="Ask",exact=True).click()
+        page.get_by_role("button",name="Send question",exact=True).click()
         expect(page.locator("td .answer-inline-source").filter(has_text=re.compile("^" + re.escape(cash) + "$"))).to_have_count(1)
         expect(page.locator("td .answer-inline-source").filter(has_text="$987,654,321.99")).to_have_count(0)
         page.locator("td .answer-inline-source").filter(has_text=re.compile("^" + re.escape(cash) + "$")).click()
         expect(page.locator(".source-toggle")).to_contain_text(ref["ref"])
         close()
+        page.goto(base + "/#/overview/financials")
+        aging = page.get_by_role("heading", name="Receivables by age").locator("xpath=ancestor::section[1]")
+        def usd(amount):
+            return ("-" if amount < 0 else "") + f"${abs(amount):,.2f}"
+        for index, bucket in enumerate(dataset("/api/kpis")["ar_aging"]):
+            aging.get_by_role("row").nth(index).get_by_role("button").click()
+            guide("ar_aging")
+            if bucket["refs"]:
+                docs = page.request.post(api + "/api/sources/batch", data={"refs": bucket["refs"]}).json()
+                assert len(docs) == len(bucket["refs"])
+                invoices = [d for d in docs if d["data"]["doc_type"] in ("INV", "DM")]
+                gross = sum(Decimal(str(d["data"]["amount"])) for d in invoices)
+                payments = gross - sum(Decimal(d["open_amount"]) for d in invoices)
+                net = sum(Decimal(d["open_amount"]) for d in docs)
+                assert net == Decimal(str(bucket["open_amount"]))
+                equation = page.locator(".ar-calculation .metric-equation")
+                expect(equation).to_contain_text(f"{usd(gross)} invoice and debit memo face amounts − {usd(payments)} applied payments")
+                expect(equation).to_contain_text(f"{usd(net)} open")
+                calc = page.locator(".ar-calculation")
+                calc.locator("summary").click()
+                calc.get_by_role("button",name=docs[0]["ref"],exact=True).click()
+                expect(page.locator("dialog[open]").last.locator(".source-toggle")).to_contain_text(docs[0]["ref"])
+                close()
+            else:
+                expect(page.locator(".metric-calculation")).to_contain_text("No open documents")
+            close()
         page.set_viewport_size({"width":390,"height":844})
         page.goto(base + "/#/overview")
         page.get_by_title("View sources for Call-out rate").click()

@@ -19,6 +19,12 @@ def connection():
     return psycopg.connect(settings.database_url, autocommit=True, row_factory=dict_row)
 
 
+def recorded_run(run_id):
+    with connection() as conn:
+        rows = _rows(conn, run_id)
+    return rows[0] if rows else None
+
+
 def _rows(conn, run_id=None):
     prefix, number = None, None
     if run_id is not None:

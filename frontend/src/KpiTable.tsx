@@ -1,6 +1,8 @@
 import { useState } from "react";
+import { useScreenScope, searchResults } from "./useScreenScope";
 import { kpiProof, KpiFigures, KpiRow } from "./api";
 import { Card, money, pct, type OpenRefs } from "./ui";
+import { InfoMark } from "./MetricInfo";
 import "./executive.css";
 
 type Metric = Exclude<keyof KpiFigures, "building">;
@@ -63,6 +65,8 @@ export function KpiTable({ rows, onOpen, onBuilding, compact = false }: {
     if (x === null || y === null) return Number(x === null) - Number(y === null) || a.building.localeCompare(b.building);
     return (x - y) * (sort.ascending ? 1 : -1) || a.building.localeCompare(b.building);
   });
+  useScreenScope("scorecard", { tab: family, sort: sort.key, sort_order: sort.ascending ? "ascending" : "descending",
+    ...searchResults(term, shown, "matching_buildings", row => row.building) });
   function header(key: Metric | "building") {
     const label = key === "building" ? "Building" : columns[key].label;
     const active = sort.key === key;
@@ -96,9 +100,9 @@ export function KpiTable({ rows, onOpen, onBuilding, compact = false }: {
             <small>{compact ? row.client : `${row.client} · ${row.pricing === "COST_PLUS" ? "Cost plus" : "Fixed fee"}`}</small></button></td>
           {metrics.map(key => {
             const { label, flagged, refs } = metricCell(row, key);
-            const figure = <button className={`figure ${flagged ? "exec-exception" : ""}`}
-              title={columns[key].definition} aria-label={`${row.building}, ${columns[key].label}, ${label}. View sources`}
-              onClick={() => onOpen(`${row.building} · ${columns[key].label} · ${label}`, refs, kpiProof(row, key))}>{label}</button>;
+            const figure = <button aria-haspopup="dialog" className={`figure metric-figure ${flagged ? "exec-exception" : ""}`}
+              title={columns[key].definition} aria-label={`${row.building}, ${columns[key].label}, ${label}. View calculation, definition and sources`}
+              onClick={() => onOpen(`${row.building} · ${columns[key].label} · ${label}`, refs, kpiProof(row, key))}>{label}<InfoMark/></button>;
             return <td className="r" key={key}>{compact && key === "revenue" && Number(row.figures.revenue) > 0 ?
               <span className="exec-revenue">{figure}<span className="exec-revenue-track" aria-hidden="true"><i style={{ width: `${Number(row.figures.revenue) / largestRevenue * 100}%` }}/></span></span>
               : figure}</td>;

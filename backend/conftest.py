@@ -7,7 +7,7 @@ import psycopg
 import pytest
 
 
-@pytest.fixture(scope="session")
+@pytest.fixture(scope="module")
 def scratch_db_url():
     base = os.environ.get("DATABASE_URL", "")
     if not base:

@@ -1,4 +1,5 @@
 import { useState } from "react";
+import { ScreenScope, useScreenScope, searchResults } from "./useScreenScope";
 import { api, RunInfo, Tie, ExceptionRow } from "./api";
 import { Badge, Card, Drawer, Icon, money, OpenRefs, PageHead, SourcesLink } from "./ui";
 import { Loadable, useLoad } from "./useLoad";
@@ -34,6 +35,10 @@ export function Quality({ run, onOpen }: { run: RunInfo | null; onOpen: OpenRefs
   const [lowOnly, setLowOnly] = useState(false);
   const ties = [...(run?.ties ?? [])].sort((a,b) => Number(a.ok) - Number(b.ok) || Math.abs(Number(b.diff)) - Math.abs(Number(a.diff)));
   const failed = ties.filter(t => !t.ok);
+  useScreenScope("quality", { tab: view, failed_only: view === "checks" ? failedOnly : undefined,
+    visible_count: view === "checks" ? (failedOnly ? failed : ties).length : view === "clients" ? kpis.data?.clients.length : undefined,
+    selected_check: check?.check, check_scope: check?.scope, check_passed: check?.ok, exception_id: issue?.id,
+    source: issue?.source, record_ref: issue?.record_ref });
   const first = failed[0];
   const relatedCase = (e: ExceptionRow) => review.data?.absences.find(a => a.source === e.source && a.source_ref === e.record_ref);
   return (
@@ -93,6 +98,8 @@ export function Quality({ run, onOpen }: { run: RunInfo | null; onOpen: OpenRefs
           && `${r.source} ${r.record_ref} ${r.issue} ${r.action_taken}`.toLowerCase().includes(q.trim().toLowerCase()))
           .sort((a,b) => Number(!!relatedCase(b)) - Number(!!relatedCase(a)) || a.confidence - b.confidence || a.id - b.id);
         return <Card flush className="task-register" title="Exception register" sub={`${shown.length} matching records · payroll holds first, then lowest confidence`}>
+          <ScreenScope section="quality_exceptions" fields={{ source_group: group, below_50_percent: lowOnly,
+            ...searchResults(q, shown, "matching_exception_ids", item => String(item.id)) }}/>
           <div className="register-filters"><input placeholder="Search records or issues" aria-label="Search exceptions" value={q} onChange={e => setQ(e.target.value)}/>
             <select aria-label="Exception source" value={group} onChange={e => setGroup(e.target.value)}><option value="">All sources</option>{sources.map(g => <option key={g} value={g}>{g}</option>)}</select>
             <label><input type="checkbox" checked={lowOnly} onChange={e => setLowOnly(e.target.checked)}/> Below 50% confidence</label>

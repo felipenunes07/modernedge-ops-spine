@@ -1,12 +1,12 @@
 import { ReactNode, useEffect, useRef, useState } from "react";
-import { api, ArBucket, ChatAnswer, KpiRow, Ref, RunInfo } from "./api";
+import { api, ArBucket, ChatAnswer, ChatScreen, CitedValue, KpiRow, Ref, RunInfo, ScreenLookup } from "./api";
 import { useCitations } from "./AnswerCitations";
 import { sourceLabel } from "./SourcePanel";
 import { useLoad } from "./useLoad";
 import { Badge, Icon, money, OpenRefs, PageHead, pct } from "./ui";
 import "./evidence.css";
 
-type Turn = { question: string; request: string; answer?: ChatAnswer; error?: string; parent?: number };
+type Turn = { question: string; request: string; screen?: ChatScreen; lookup?:ScreenLookup; answer?: ChatAnswer; error?: string; parent?: number };
 type Prompt = { icon: string; topic: string; question: string; context: string };
 
 const bucketNames: Record<string, string> = {
@@ -30,7 +30,7 @@ function investigations(rows: KpiRow[], aging: ArBucket[]) {
   const receivables = [...aging].reverse().find(bucket => bucket.refs.length && bucketNames[bucket.bucket]);
   if (receivables) prompts.push({ icon: "doc", topic: "Receivables", context: `${money(receivables.open_amount)} · ${bucketNames[receivables.bucket]}`,
     question: `Which documents make up the accounts receivable balance classified as ${bucketNames[receivables.bucket]}? List the customer, document and open amount.` });
-  prompts.push({icon:"info",topic:"Data limitations",context:"Outside this service period",question:"What will next year’s revenue be? Is there a forecast in these records?"});
+  prompts.push({icon:"info",topic:"Data limitations",context:"Executive compensation",question:"What is the CEO’s salary, and do the records contain a source for it?"});
   return prompts;
 }
 
@@ -56,8 +56,8 @@ function tableStart(lines: string[], i: number) {
 const bullet = /^\s*([-*•]|\d+[.)])\s+(.+)$/;
 const heading = /^#{1,6}\s+(.+)$/;
 
-function AnswerText({ text, citations, onOpen }: { text: string; citations: Ref[]; onOpen: OpenRefs }) {
-  const mark = useCitations(citations, onOpen);
+function AnswerText({ text, citations, values, onOpen }: { text: string; citations: Ref[]; values?:CitedValue[]; onOpen: OpenRefs }) {
+  const mark = useCitations(citations, onOpen,values);
   const inline = (value: string, context = value) => formatted(value,mark,context);
   const lines = text.trim().split(/\r?\n/);
   const blocks: ReactNode[] = [];
@@ -94,7 +94,9 @@ function AnswerText({ text, citations, onOpen }: { text: string; citations: Ref[
   return <div className="answer-prose">{blocks}</div>;
 }
 
-export function Chat({ onOpen, run, initialQuestion = "" }: { onOpen: OpenRefs; run: RunInfo | null; initialQuestion?: string }) {
+export function Chat({ onOpen, run, initialQuestion = "", screen, suggested, lookup, draftVersion = 0 }: {
+  onOpen: OpenRefs; run: RunInfo | null; initialQuestion?: string; screen?:ChatScreen; suggested?:string; lookup?:ScreenLookup; draftVersion?:number;
+}) {
   const [turns, setTurns] = useState<Turn[]>([]);
   const [q, setQ] = useState(initialQuestion.slice(0,2000));
   const [replyTo, setReplyTo] = useState<number>();
@@ -106,15 +108,21 @@ export function Chat({ onOpen, run, initialQuestion = "" }: { onOpen: OpenRefs; 
     if (!initialQuestion) return;
     setReplyTo(undefined); setQ(initialQuestion.slice(0,2000));
     input.current?.focus();
-  },[initialQuestion]);
-  const portfolio = useLoad(api.kpis);
+  },[initialQuestion,draftVersion]);
+  const portfolio = useLoad(screen ? async()=>null : api.kpis);
   const prompts = portfolio.data ? investigations(portfolio.data.buildings, portfolio.data.ar_aging) : [];
-  useEffect(() => { if (turns.length) tail.current?.scrollIntoView({ block: "nearest" }); }, [turns]);
+  useEffect(() => {
+    if (!turns.length || !tail.current) return;
+    if (screen) { const log=tail.current.parentElement; if(log) log.scrollTop=log.scrollHeight; }
+    else tail.current.scrollIntoView({ block: "nearest" });
+  }, [turns]);
 
   async function submit(question: string, retryIndex?: number) {
     const text = question.trim();
     if (!text || busyRef.current) return;
     const previous = replyTo === undefined ? undefined : turns[replyTo];
+    const requestScreen = retryIndex !== undefined ? turns[retryIndex].screen : previous?.screen ?? screen;
+    const action = retryIndex !== undefined ? turns[retryIndex].lookup : !previous && text===suggested ? lookup : undefined;
     let request = text;
     if (retryIndex !== undefined) request = turns[retryIndex].request;
     else if (previous?.answer?.answerable) {
@@ -124,11 +132,11 @@ export function Chat({ onOpen, run, initialQuestion = "" }: { onOpen: OpenRefs; 
     const index = retryIndex ?? turns.length;
     busyRef.current = true; setBusy(true);
     if (retryIndex === undefined) {
-      setTurns(current => [...current, { question: text, request, parent: replyTo }]);
+      setTurns(current => [...current, { question: text, request, screen:requestScreen, lookup:action, parent: replyTo }]);
       setQ(""); setReplyTo(undefined);
     } else setTurns(current => current.map((turn, i) => i === index ? { ...turn, error: undefined, answer: undefined } : turn));
     try {
-      const answer = await api.chat(request);
+      const answer = await api.chat(request,requestScreen,action);
       if (!answer.answer?.trim() || !Array.isArray(answer.citations) || !Array.isArray(answer.rejected_citations) || !Array.isArray(answer.queries)
         || (answer.answerable && (!answer.citations.length || answer.rejected_citations.length))) throw new Error("The response did not include a verified answer.");
       setTurns(current => current.map((turn, i) => i === index ? { ...turn, answer } : turn));
@@ -143,20 +151,24 @@ export function Chat({ onOpen, run, initialQuestion = "" }: { onOpen: OpenRefs; 
   }
 
   const composer = <div className="analytics-composer">
-    {replyTo !== undefined && <div className="reply-context"><span>Following up on <b>{turns[replyTo].question}</b></span>
+    {screen && turns.length>0 && !busy && replyTo===undefined && !q && suggested && turns.at(-1)?.screen?.page!==screen.page &&
+      <button type="button" className="link small screen-next-question" onClick={()=>editQuestion(suggested)}>{suggested}</button>}
+    {replyTo !== undefined && <div className="reply-context"><span>Following up {turns[replyTo].screen && "in "+turns[replyTo].screen?.page+" "}on <b>{turns[replyTo].question}</b></span>
       <button className="link small" aria-label="Remove follow-up context" onClick={() => setReplyTo(undefined)}><Icon name="x" size={14} /></button></div>}
     <form className="ask-bar" onSubmit={event => { event.preventDefault(); submit(q); }}>
       <input ref={input} value={q} onChange={event => setQ(event.target.value)} maxLength={replyTo === undefined ? 2000 : 1350}
-        placeholder={replyTo === undefined ? "Ask about the portfolio…" : "Ask a follow-up…"} aria-label="Question" />
-      <button className="btn" type="submit" disabled={busy || !q.trim()}>Ask <Icon name="arrow" size={14} /></button>
+        placeholder={replyTo === undefined ? (screen?"Ask about this screen…":"Ask about the portfolio…") : "Ask a follow-up…"} aria-label={screen?"Question about this screen":"Question"} />
+      <button className="btn" type="submit" aria-label={screen?"Send question":undefined} disabled={busy || !q.trim()}>{screen?"Send":"Ask"} <Icon name="arrow" size={14} /></button>
     </form>
   </div>;
 
-  return <div className="task-page chat-workspace evidence-workspace">
-    <PageHead title="Ask the data">Investigate staffing, billing and receivables using the records from this service period.</PageHead>
+  return <div className={screen?"screen-chat":"task-page chat-workspace evidence-workspace"}>
+    {!screen && <><PageHead title="Ask the data">Investigate staffing, billing and receivables using the records from this service period.</PageHead>
     <div className="chat-scope"><span>Service period <b translate="no">{run?.period ?? "Unavailable"}</b></span>
-      {portfolio.data && <span>{portfolio.data.buildings.length} building{portfolio.data.buildings.length === 1 ? "" : "s"}</span>}</div>
-    {!turns.length && <>{composer}
+      {portfolio.data && <span>{portfolio.data.buildings.length} building{portfolio.data.buildings.length === 1 ? "" : "s"}</span>}</div></>}
+    {!turns.length && screen && <>{suggested && <div className="screen-starter"><button type="button" onClick={()=>editQuestion(suggested)}>
+      {suggested}<Icon name="arrow" size={14}/></button></div>}{composer}</>}
+    {!turns.length && !screen && <>{composer}
       <section className="investigations analytics-investigations"><h2>Questions to investigate</h2>
         {portfolio.error ? <div className="analytics-status" role="alert"><span>Portfolio questions could not be loaded.</span><button className="link small" onClick={portfolio.reload}>Retry</button></div>
         : portfolio.loading ? <p className="small muted" role="status">Loading portfolio figures…</p>
@@ -173,15 +185,15 @@ export function Chat({ onOpen, run, initialQuestion = "" }: { onOpen: OpenRefs; 
         const sources = answer ? [...new Map(answer.citations.map(ref => [JSON.stringify([ref.source, ref.ref]), ref])).values()] : [];
         const serviceUnavailable = answer && !answer.answerable && /ANTHROPIC_API_KEY|could not be reached|could not be validated/i.test(answer.answer);
         return <article key={i} className="analytics-turn">
-          <div className="bubble-q">{turn.parent !== undefined && <small>Follow-up</small>}{turn.question}</div>
+          <div className="bubble-q">{turn.screen && <small>{turn.screen.page}</small>}{turn.parent !== undefined && <small>Follow-up</small>}{turn.question}</div>
           <div className="bubble-a analytics-answer">
             {!answer && !turn.error && <div className="analytics-status" role="status"><Icon name="clock" />Querying the records…</div>}
             {turn.error && <div className="analytics-problem" role="alert"><strong>Could not complete this question.</strong><p>{turn.error}</p>
               <button className="btn ghost sm" disabled={busy} onClick={() => submit(turn.question, i)}>Retry question</button></div>}
             {answer && <>
-              {answer.answerable ? <div className="answer-label"><Icon name="chat" size={15} />Answer</div>
+              {answer.answerable ? <div className="answer-label"><Icon name={answer.method==="record_lookup"?"doc":"chat"} size={15} />{answer.method==="record_lookup"?"From the records":"Answer"}</div>
               : <Badge tone="warn" icon="info">{serviceUnavailable ? "Answer service unavailable" : "The data cannot answer this"}</Badge>}
-              <AnswerText text={answer.answer} citations={answer.citations} onOpen={onOpen} />
+              <AnswerText text={answer.answer} citations={answer.citations} values={answer.method==="record_lookup"?answer.verified_values:undefined} onOpen={onOpen} />
               {sources.length > 0 && <section className="answer-evidence">
                 <div className="answer-evidence-heading"><h3>Cited records</h3><button className="link small" onClick={() => onOpen(turn.question, sources)}><Icon name="link" size={12} />View all {sources.length}</button></div>
                 <div className="citation-list">{sources.map(ref => <button key={JSON.stringify([ref.source, ref.ref])} className="citation"

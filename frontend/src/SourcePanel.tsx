@@ -1,11 +1,13 @@
 import { KeyboardEvent, useEffect, useMemo, useRef, useState } from "react";
+import { useScreenScope, evidenceRef, searchResults } from "./useScreenScope";
 import { FinancialExplanation } from "./FinancialExplanation";
 import { api, SourceProof, Ref, SourceRecord } from "./api";
 import { Drawer, Icon, money } from "./ui";
-import { AskEvidence, displayFigure, FigureCalculation, MetricGuide } from "./MetricGuide";
+import { AskEvidence, displayFigure, FigureCalculation, MetricGuide, reconciliationStatus, type EvidenceStatus } from "./MetricGuide";
 import "./evidence.css";
 
 const LABELS: Record<string, string> = {
+  pipeline_run: "Pipeline execution",
   employee: "HR roster", punch: "Time clock punch", reception_log: "Reception call-out log",
   area_manager_chat: "Area managers' chat", reception_log_extraction: "Model reading (reception)",
   area_manager_chat_extraction: "Model reading (chat)", dispatch_posting: "Dispatch posting",
@@ -123,23 +125,36 @@ export function SourcePanel({ title, refs, proof, period, onClose }: { title: st
   if (proof?.kind === "figure") value = displayFigure(metric, proof.value);
   if (proof?.kind === "coverage") value = displayFigure(metric, proof.selected ?? proof.amount);
   if (proof?.kind === "margin") {
-    const laborKnown = proof.labor !== "" && Number.isFinite(Number(proof.labor));
+    const laborKnown = proof.labor != null && proof.labor !== "" && Number.isFinite(Number(proof.labor));
+    const revenueKnown = proof.revenue != null && proof.revenue !== "" && Number.isFinite(Number(proof.revenue));
     const margin = Number(proof.revenue) - Number(proof.labor);
-    value = !laborKnown ? "Pending allocation" : metric === "gross_margin_pct" && !Number(proof.revenue) ? "No revenue" :
+    value = !revenueKnown ? "Unavailable" : !laborKnown ? "Pending allocation" : metric === "gross_margin_pct" && !Number(proof.revenue) ? "No revenue" :
       displayFigure(metric, metric === "gross_margin_pct" ? margin / Number(proof.revenue) : margin);
   }
+  const guide = (coverageStatus?: EvidenceStatus, missingAmount=false) => {
+    if (!proof) return null;
+    let status=coverageStatus;
+    const selectedValue=missingAmount && metric==="unbilled_coverage_dollars" ? "Unavailable" : value;
+    if (!status && ["Unavailable","Pending allocation","No revenue"].includes(selectedValue)) status={label:"Unavailable",detail:selectedValue==="Pending allocation" ? "The shared ledger department still needs a building allocation." : selectedValue==="No revenue" ? "Zero service-month revenue leaves the percentage undefined." : "The selected figure has a missing input."};
+    if (!status && (error || (records && missing>0))) status={label:"Evidence incomplete",detail:"Some contributing source records could not be retrieved."};
+    if (!status && proof.kind==="figure") status=reconciliationStatus(proof,proof.tie);
+    return <MetricGuide metric={metric} scope={proof.scope ?? proof.building} period={period} value={selectedValue} status={status}
+      onRecords={requested.length && records ? () => { recordsList.current?.focus(); recordsList.current?.scrollIntoView({block:"start"}); } : undefined}/>;
+  };
+  const selected = visible.find(entry => entry.key === open) ?? (requested.length === 1 ? requested[0] : undefined);
+  useScreenScope("evidence", { metric: proof ? metric : undefined, building: proof?.building, period, displayed_value: value,
+    source_filter: source, displayed_count: visible.length, ...searchResults(query, matches, "matching_refs", r => r.source + ":" + evidenceRef(r)),
+    source: selected?.source, record_ref: evidenceRef(selected), source_types: sourceTypes.slice(0, 8) });
   return <Drawer onClose={onClose} head={<>
     <div className="eyebrow">Source evidence</div><h2 className="source-origin">{title}</h2>
     <div className="small muted">{requested.length} source record{requested.length === 1 ? "" : "s"}</div>
   </>}>
-    {proof?.kind === "figure" && <FigureCalculation proof={proof} refs={requested} records={records}/>}
+    {proof?.kind === "figure" && <FigureCalculation proof={proof} refs={requested} records={records} onOpen={(name, links) => setSupport({title:name,refs:links})}/>}
     {proof?.kind === "figure" && proof.tie && <section className="metric-tie"><h3>Portfolio reconciliation</h3>
       <p>{proof.tie.left_label} {money(proof.tie.left)} · {proof.tie.right_label} {money(proof.tie.right)} · difference {money(proof.tie.diff)}.</p>
       {proof.tie.refs.length > 0 && <button className="link small" onClick={()=>setSupport({title:"Portfolio reconciliation · "+proof.tie!.check,refs:proof.tie!.refs})}>Reconciliation records</button>}</section>}
-    {proof && proof.kind !== "figure" && <FinancialExplanation proof={proof} refs={requested} onOpen={(name, links) => setSupport({title:name,refs:links})}/>}
-    {proof ? <MetricGuide metric={metric} scope={proof.scope ?? proof.building} period={period} value={value}
-      onRecords={requested.length && records ? () => { recordsList.current?.focus(); recordsList.current?.scrollIntoView({block:"start"}); } : undefined}/>
-      : <p className="metric-raw-ask"><AskEvidence subject={title} records={requested} period={period}/></p>}
+    {proof && proof.kind !== "figure" && <FinancialExplanation proof={proof} refs={requested} methodology={guide} onOpen={(name, links) => setSupport({title:name,refs:links})}/>}
+    {proof ? (proof.kind === "coverage" ? null : guide()) : <p className="metric-raw-ask"><AskEvidence subject={title} records={requested} period={period}/></p>}
     {error ? <div className="card load-error" role="alert"><strong>Could not load the records.</strong>
       <span className="muted">{error}</span><button className="btn ghost sm" onClick={() => setAttempt(value => value + 1)}>Retry</button></div>
     : !records ? <p className="small muted" role="status">Loading source records…</p>
