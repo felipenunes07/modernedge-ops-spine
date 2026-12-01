@@ -3,10 +3,12 @@ import { DaySummary } from "./api";
 import { Icon, shortDate } from "./ui";
 
 const shifts = ["DAY", "NIGHT"] as const;
-type Shift = typeof shifts[number];
+export type Shift = typeof shifts[number];
 const shiftName = (shift: string) => shift === "DAY" ? "Day" : "Night";
 const gap = (row: DaySummary) => Math.max(0, row.contracted - row.on_post);
 const sortShort = (a: DaySummary, b: DaySummary) => gap(b) - gap(a) || a.date.localeCompare(b.date) || a.shift.localeCompare(b.shift);
+const weekday = (date: string, options: Intl.DateTimeFormatOptions) => new Date(date + "T12:00:00").toLocaleDateString("en-US", options);
+type Props = { days: DaySummary[]; day: string; shift: Shift; pick: (date: string, shift: Shift, inspect?: boolean) => void };
 
 export function initialShift(rows: DaySummary[]) {
   return [...rows].sort(sortShort)[0];
@@ -18,69 +20,76 @@ function weekStart(date: string) {
   return monday.toISOString().slice(0, 10);
 }
 
-export function ShiftCoverage({ days, day, shift, pick }: {
-  days: DaySummary[]; day: string; shift: string; pick: (date: string, shift: Shift, inspect?: boolean) => void;
-}) {
-  const short = days.filter(r => gap(r) > 0).sort(sortShort);
-  const [mode, setMode] = useState<"short" | "week">(short.length ? "short" : "week");
+export function ShiftNavigator({ days, day, shift, pick }: Props) {
+  const dates = [...new Set(days.map(row => row.date))].sort();
+  const index = dates.indexOf(day);
+  const selected = days.find(row => row.date === day && row.shift === shift);
+  function browse(date: string) {
+    const row = days.find(r => r.date === date && r.shift === shift) ?? days.find(r => r.date === date);
+    if (row) pick(row.date, row.shift as Shift);
+  }
+  return <section className="shift-navigator" aria-label="Select a shift roster">
+    <div className="shift-date-control">
+      <label htmlFor="roster-date">Roster date</label>
+      <div><button aria-label="Previous recorded date" disabled={index <= 0} onClick={() => browse(dates[index-1])}>‹</button>
+        <select id="roster-date" value={day} onChange={e => browse(e.target.value)}>{dates.map(date =>
+          <option key={date} value={date}>{shortDate(date)}</option>)}</select>
+        <button aria-label="Next recorded date" disabled={index === dates.length - 1} onClick={() => browse(dates[index+1])}>›</button></div>
+    </div>
+    <div className="shift-choice"><span>Shift</span><div className="view-switch" role="group" aria-label="Roster shift">
+      {shifts.map(s => <button key={s} aria-pressed={shift === s} disabled={!days.some(r => r.date === day && r.shift === s)} onClick={() => pick(day,s)}>
+        <Icon name={s === "DAY" ? "sun" : "moon"} size={13}/>{shiftName(s)}</button>)}</div></div>
+    {selected && <button className={`shift-position ${gap(selected) ? "below" : ""}`} onClick={() => pick(day,shift,true)} aria-label={`View roster, ${selected.on_post} of ${selected.contracted} contracted on post`}>
+      <span>{gap(selected) ? `${gap(selected)} ${gap(selected) === 1 ? "post" : "posts"} short` : selected.on_post > selected.contracted ? "Above contract" : "At contract"}</span>
+      <strong>{selected.on_post} / {selected.contracted} <small>on post</small></strong><Icon name="arrow" size={15}/></button>}
+  </section>;
+}
+
+export function ShiftCoverage({ days, day, shift, pick }: Props) {
+  const short = days.filter(row => gap(row) > 0).sort(sortShort);
+  const punches = days.filter(row => row.no_punch > 0).sort((a,b) => b.no_punch - a.no_punch || sortShort(a,b));
+  const [issue, setIssue] = useState<"short" | "punch">("short");
+  const exceptions = issue === "short" ? short : punches;
   const dates = [...new Set(days.map(row => row.date))].sort();
   const weeks = [...new Set(dates.map(weekStart))];
-  const week = weekStart(day);
-  const visible = dates.filter(date => weekStart(date) === week);
-  const weekday = (date: string, options: Intl.DateTimeFormatOptions) => new Date(date + "T12:00:00").toLocaleDateString("en-US", options);
-  const nightGaps = short.filter(r => r.shift === "NIGHT").length;
+  const currentWeek = weekStart(day);
+  const daysInWeek = dates.filter(d => weekStart(d) === currentWeek);
   const rows = new Map(days.map(row => [row.date + row.shift, row]));
-  const narrative = !short.length ? "Every recorded shift met its contracted staffing."
-    : nightGaps === short.length ? "Every short shift was at night."
-    : nightGaps === 0 ? "Every short shift was during the day."
-    : `${nightGaps} at night and ${short.length - nightGaps} during the day.`;
-  const changeWeek = (start: string) => {
-    const choices = days.filter(row => weekStart(row.date) === start).sort((a, b) => a.date.localeCompare(b.date));
-    const next = choices.find(row => row.shift === shift) ?? choices[0];
-    if (next) pick(next.date, next.shift as Shift);
-  };
-  return <section className="shift-study">
-    <header><h2>Shift coverage</h2><span className="study-period">{weekday(day, { month:"long", year:"numeric" })}</span></header>
-    <div className="shift-finding">
-      <div><strong>{short.length}</strong><span> / {days.length}</span></div>
-      <div><b>shifts below contract</b><p>{narrative}</p></div>
-    </div>
-    <div className="coverage-pattern" role="img" aria-label={shifts.map(s => `${shiftName(s)}: ${short.filter(r => r.shift === s).length} short shifts`).join(". ")}>
-      {shifts.map(s => <div className="pattern-row" key={s}><span>{shiftName(s)}</span>
-        <div className="pattern-marks">{dates.map(date => {
-          const row = rows.get(date + s);
-          return <i key={date} className={!row ? "unknown" : gap(row) ? "under" : ""} title={row ? `${shortDate(date)} · ${row.on_post} of ${row.contracted} on post` : "No shift recorded"}/>;
-        })}</div>
-        <small>{short.filter(r => r.shift === s).length} short</small>
-      </div>)}
-      <div className="pattern-axis"><span>{weekday(dates[0], {month:"short",day:"numeric"})}</span><span>{weekday(dates[dates.length-1], {month:"short",day:"numeric"})}</span></div>
-    </div>
-    <div className="study-controls"><div className="view-switch" aria-label="Coverage view" role="group">
-      <button aria-pressed={mode === "short"} onClick={() => {
-        setMode("short");
-        if (short.length && !short.some(row => row.date === day && row.shift === shift)) pick(short[0].date, short[0].shift as Shift);
-      }}>Short shifts <span>{short.length}</span></button>
-      <button aria-pressed={mode === "week"} onClick={() => setMode("week")}>Week view</button>
-    </div>
-    {mode === "week" && <select aria-label="Roster week" value={week} onChange={e => changeWeek(e.target.value)}>
+
+  function selectWeek(week: string) {
+    const options = days.filter(row => weekStart(row.date) === week).sort((a,b) => a.date.localeCompare(b.date));
+    const row = options.find(r => r.shift === shift) ?? options[0];
+    if (row) pick(row.date, row.shift as Shift);
+  }
+
+  return <aside className="shift-intelligence" aria-label="Shift coverage">
+    <header><h2>Shift coverage</h2><select aria-label="Roster week" value={currentWeek} onChange={e => selectWeek(e.target.value)}>
       {weeks.map(w => <option key={w} value={w}>Week of {weekday(w,{month:"short",day:"numeric"})}</option>)}
-    </select>}</div>
-    {mode === "short" ? !short.length ? <p className="empty">No short shifts in this period.</p> :
-      <div className="gap-scroll"><table className="gap-table"><thead><tr><th>Date / shift</th><th>On post</th><th>Shortfall</th><th aria-label="Roster"/></tr></thead>
-        <tbody>{short.map(row => {
-          const active = row.date === day && row.shift === shift;
-          return <tr key={row.date + row.shift} className={active ? "selected" : ""}>
-            <td><button aria-pressed={active} onClick={() => pick(row.date, row.shift as Shift)}>{shortDate(row.date)}<small>{shiftName(row.shift)} shift</small></button></td>
-            <td>{row.on_post} <span>/ {row.contracted}</span></td>
-            <td className="deficit">{gap(row)} {gap(row) === 1 ? "post" : "posts"}</td>
-            <td><button className="roster-arrow" aria-label={`View roster for ${shortDate(row.date)} ${shiftName(row.shift)}`} onClick={() => pick(row.date, row.shift as Shift, true)}><Icon name="arrow" size={14}/></button></td>
-          </tr>;
-        })}</tbody></table></div> :
-      <table className="week-table"><thead><tr><th>Shift</th>{visible.map(d => <th key={d}>{weekday(d,{weekday:"short"})}<small>{Number(d.slice(-2))}</small></th>)}</tr></thead>
-        <tbody>{shifts.map(s => <tr key={s}><th>{shiftName(s)}</th>{visible.map(d => {
-          const row = rows.get(d + s);
-          return <td key={d}>{row ? <button aria-label={`${shortDate(d)} ${shiftName(s)}, ${row.on_post} of ${row.contracted} on post`} aria-pressed={d === day && s === shift} onClick={() => pick(d,s)} className={gap(row) ? "week-short" : ""}>{row.on_post}/{row.contracted}</button> : "—"}</td>;
-        })}</tr>)}</tbody>
-      </table>}
-  </section>;
+    </select></header>
+    <table className="week-table site-week"><caption>On post / contracted</caption>
+      <thead><tr><th scope="col">Shift</th>{daysInWeek.map(date => <th scope="col" key={date}>{weekday(date,{weekday:"short"})}<small>{Number(date.slice(-2))}</small></th>)}</tr></thead>
+      <tbody>{shifts.map(s => <tr key={s}><th scope="row">{shiftName(s)}</th>{daysInWeek.map(date => {
+        const row = rows.get(date + s);
+        return <td key={date}>{row ? <button className={gap(row) ? "week-short" : ""} aria-pressed={day === date && s === shift}
+          aria-label={`${shortDate(date)} ${shiftName(s)}, ${row.on_post} of ${row.contracted} on post`}
+          onClick={() => pick(date,s,true)}>{row.on_post}/{row.contracted}</button> : <span aria-label="No shift recorded">—</span>}</td>;
+      })}</tr>)}</tbody>
+    </table>
+    <div className="shift-finding"><div><strong>{short.length}</strong><span> / {days.length}</span></div><div><b>shifts below contract</b><p>{weekday(day,{month:"long",year:"numeric"})}</p></div></div>
+    <div className="register-tabs shift-issue-tabs" role="group" aria-label="Shift exceptions">
+      <button aria-pressed={issue === "short"} onClick={() => setIssue("short")}>Short shifts <b>{short.length}</b></button>
+      <button aria-pressed={issue === "punch"} onClick={() => setIssue("punch")}>Missing punches <b>{punches.length}</b></button>
+    </div>
+    <div className="shift-agenda">
+      {exceptions.map(row => {
+        const active = row.date === day && row.shift === shift;
+        const amount = issue === "short" ? gap(row) : row.no_punch;
+        const label = issue === "short" ? (amount === 1 ? "post short" : "posts short") : (amount === 1 ? "missing punch" : "missing punches");
+        return <button key={row.date + row.shift} aria-pressed={active} onClick={() => pick(row.date,row.shift as Shift,true)}>
+          <span>{shortDate(row.date)}<small>{shiftName(row.shift)} shift</small></span><b>{amount} {label}</b><Icon name="arrow" size={13}/>
+        </button>;
+      })}
+      {!exceptions.length && <p className="empty">{issue === "short" ? "No short shifts in this period." : "No missing punches in this period."}</p>}
+    </div>
+  </aside>;
 }

@@ -1,0 +1,109 @@
+/* Shared light workspace, financial ledgers and investigation surfaces. */
+:root[data-theme="light"] {
+  --bg:#fff; --surface:#fff; --ink:#252632; --ink-2:#454652; --muted:#656673;
+  --surface-2:#f7f7f9; --surface-3:#efeff3; --line:#e4e3e9; --line-strong:#c6c5cf;
+  --accent:#59539a; --accent-ink:#4c467f; --accent-soft:#efedf8;
+  --series-margin:#655e99; --series-labor:#bebbcf; --shadow:none; --radius:8px;
+}
+:root { --rail:var(--surface-2); --font:Inter,"Segoe UI Variable Text","Segoe UI",Arial,sans-serif; }
+.skip-main { position:fixed; left:8px; top:-90px; background:var(--surface); color:var(--accent-ink); padding:10px; z-index:100; }
+.skip-main:focus {top:8px}
+.studio-shell .side { background:var(--rail); color:var(--ink); border-right:1px solid var(--line); gap:21px; padding:24px 14px 16px; }
+.studio-shell .brand { border:0; padding:0 7px 3px; gap:10px; }
+.studio-shell .brand-mark { width:32px; height:34px; background:#343044; border-radius:7px; align-items:center; gap:3px; transform:none; }
+.studio-shell .brand-mark i { background:#faf9ff; width:3px; height:19px; transform:skewY(-23deg); }
+.studio-shell .brand-mark i:nth-child(2) { height:15px; transform:rotate(-28deg); }
+.studio-shell .brand-name { color:var(--ink); font:600 20px/1.05 var(--font); letter-spacing:-.06em; }
+.studio-shell .brand-sub { font-size:10px; letter-spacing:.015em; text-transform:none; color:var(--muted); }
+.nav-search,.mobile-search { display:flex; gap:8px; align-items:center; padding:7px 9px; background:var(--surface); color:var(--muted); border:1px solid var(--line-strong); border-radius:6px; font-size:12px; }
+.nav-search kbd {margin-left:auto;font:10px var(--font);color:var(--muted)}
+.studio-shell .side .nav {gap:21px}
+.studio-shell .side .nav-label {color:var(--muted); text-transform:none;letter-spacing:0;font:550 11px var(--font);padding:0 9px 5px}
+.studio-shell .side .nav a { color:var(--ink-2); font-size:13px; font-weight:500; padding:8px 9px; gap:10px; border-radius:5px; }
+.studio-shell .side .nav a svg,.studio-shell .side .nav a.on svg {color:inherit}
+.studio-shell .side .nav a:hover {background:var(--surface-3);color:var(--ink)}
+.studio-shell .side .nav a.on { background:var(--accent-soft); color:var(--accent-ink); font-weight:650; }
+.studio-shell .side .nav .badge-count { background:var(--surface); color:var(--ink-2); border:1px solid var(--line); }
+.studio-shell .side .btn.ghost {color:var(--muted); border-color:var(--line);background:var(--rail); font-size:11px}
+.period-status {text-decoration:none;display:grid;gap:3px;color:var(--ink);border-top:1px solid var(--line);padding:13px 8px}
+.period-status span,.period-status small {font-size:11px;color:var(--muted)}
+.period-status strong {font-size:13px;font-weight:600}
+.period-status small i {display:inline-block;width:5px;height:5px;border-radius:50%;background:#b38235;vertical-align:2px;margin-right:5px}
+.workspace-head {height:49px}
+.head-tools {display:flex;align-items:center;gap:8px}
+.mobile-search {display:none}
+.ask-shortcut {background:var(--surface);border:1px solid var(--line);color:var(--ink-2);border-radius:6px}
+.main {padding-top:26px}
+.studio-shell .task-page h1,.studio-shell .portfolio-banner h1,.studio-shell .site-header h1 {font:620 clamp(27px,2.4vw,36px)/1.12 var(--font); letter-spacing:-.05em}
+.studio-shell .task-page .page-head {margin-bottom:3px}
+.studio-shell .report-spread {border:1px solid var(--line);border-radius:8px}
+.studio-shell .report-lead {background:var(--surface-2)}
+.studio-shell .balance-sites button>i>i,.studio-shell .compare-track i.leading {background:var(--series-margin)}
+.studio-shell .task-page :is(.card,.ops-panel) {box-shadow:none}
+.studio-shell table.t thead th {background:var(--surface-2);color:var(--muted);font-weight:550;letter-spacing:.015em;text-transform:none;font-size:11px}
+.studio-shell table.t tbody tr:hover td {background:var(--surface-2)}
+.studio-shell table.t td.r,.ledger-toolbar,.recon-pair {font-variant-numeric:tabular-nums}
+.studio-shell select,.studio-shell input:not([type=checkbox]) {border-radius:5px}
+.ledger-toolbar {display:flex;align-items:center;flex-wrap:wrap;gap:8px}
+.ledger-toolbar input {min-width:min(100%,260px);max-width:100%}
+.billing-page .task-register .card-head {padding-bottom:0}
+.recon-pair {display:grid;grid-template-columns:repeat(2,minmax(0,1fr));border:1px solid var(--line);border-radius:7px;overflow:hidden}
+.recon-pair section {display:grid;align-content:start;gap:6px;padding:16px;min-width:0}
+.recon-pair section+section {border-left:1px solid var(--line);background:var(--surface-2)}
+.recon-pair small,.recon-pair span {color:var(--muted);font-size:12px;overflow-wrap:anywhere}
+.recon-pair strong {font-size:clamp(17px,2vw,26px);font-weight:570;letter-spacing:-.04em;overflow-wrap:anywhere}
+.recon-delta {display:flex;justify-content:space-between;color:var(--ink-2)}
+.investigation-fields {display:grid;grid-template-columns:minmax(70px,.6fr) 1fr;gap:0;margin:0 0 14px}
+.investigation-fields>* {padding:10px 4px;border-bottom:1px solid var(--line);margin:0;font-size:13px;overflow-wrap:anywhere}
+.investigation-fields dt {color:var(--muted)}
+.text-action {font:inherit;background:none;color:var(--ink);border:0;text-align:left;padding:2px 0}
+.text-action:hover {color:var(--accent-ink);text-decoration:underline}
+.check-filter {display:flex;align-items:center;gap:6px;font-size:12px;color:var(--muted)}
+.workspace-search {width:min(540px,92vw);max-height:70dvh;margin:12vh auto 0;border:1px solid var(--line);border-radius:10px;background:var(--surface);color:var(--ink);padding:0;box-shadow:0 16px 65px #1113;}
+.workspace-search::backdrop {background:#20202d55}
+.workspace-search header {position:sticky;top:0;display:flex;align-items:center;gap:8px;padding:12px 16px;background:var(--surface);border-bottom:1px solid var(--line)}
+.workspace-search header input {flex:1;min-width:0;background:transparent;border:0;color:var(--ink);padding:6px 0}
+.workspace-search header button {background:var(--surface-2);border:1px solid var(--line);border-radius:4px;color:var(--muted);font-size:11px;padding:3px 5px}
+.search-body {padding:8px;overflow:auto;max-height:calc(70dvh - 58px)}
+.search-body h2 {font-size:11px;color:var(--muted);font-weight:600;margin:9px 8px 4px}
+.search-body p {padding:10px;color:var(--muted)}
+.search-result {display:grid;grid-template-columns:20px 1fr 14px;align-items:center;gap:10px;background:none;color:var(--ink);border:0;text-align:left;width:100%;padding:8px;border-radius:5px}
+.search-result strong {font-size:13px;font-weight:550}
+.search-result small {display:block;color:var(--muted);font-size:11px}
+.search-result:focus-visible,.search-result:hover {background:var(--accent-soft)}
+@media(min-width:821px){.studio-shell {grid-template-columns:210px minmax(0,1fr)}}
+@media(max-width:820px){.mobile-search{display:flex}.main{padding-top:16px}.ledger-toolbar input{min-width:150px;flex:1}}
+@media(max-width:440px){.recon-pair section {padding:10px}.workspace-search header input{font-size:12px}}
+
+.mobile-navigation { display:none }
+@media (max-width:820px) {
+  .workspace-head { position:sticky; top:0; z-index:20; height:52px; gap:10px; padding-inline:14px }
+  .workspace-head .breadcrumb i, .workspace-head .breadcrumb strong, .workspace-head .ask-shortcut { display:none }
+  .workspace-head .mobile-brand { font-size:17px; font-weight:650; letter-spacing:-.045em }
+  .mobile-navigation { display:flex; min-width:0; margin-right:auto }
+  .mobile-navigation select { max-width:100%; padding:6px 7px; font:inherit; font-size:12px; font-weight:600; color:var(--ink); background:var(--surface); border:1px solid var(--line); border-radius:6px }
+  .mobile-search { min-height:36px; min-width:36px; justify-content:center }
+}
+
+dialog.drawer::backdrop { background:rgba(26,26,38,.34) }
+.invoice-chart { min-width:0; padding:18px 20px; }
+.invoice-chart h2 { margin:0 0 9px; font-size:15px; line-height:1.3; }
+.invoice-legend { display:flex; gap:14px; flex-wrap:wrap; color:var(--muted); font-size:11px; margin-bottom:7px }
+.invoice-legend span { display:inline-flex; align-items:center; gap:5px }
+.invoice-legend i { width:8px; height:8px; border-radius:2px; background:var(--series-margin) }
+.invoice-legend span:last-child i, .invoice-plot i:last-child { background:var(--warn) }
+.invoice-chart-row { display:grid; grid-template-columns:minmax(0,1fr) auto; width:100%; align-items:baseline; column-gap:8px; row-gap:5px; border:0; border-radius:3px; background:transparent; padding:5px 0; text-align:left; color:var(--ink) }
+.invoice-chart-row strong { font-size:12px; font-weight:600 }
+.invoice-chart-row span { color:var(--muted); font:11px var(--font); font-variant-numeric:tabular-nums }
+.invoice-chart-row:hover strong,.invoice-chart-row:focus-visible strong { color:var(--accent-ink); text-decoration:underline }
+.invoice-plot { grid-column:1/-1; display:flex; height:6px; border-radius:2px; overflow:hidden; background:var(--surface-3) }
+.invoice-plot i { background:var(--series-margin) }
+
+.check-rule { color:var(--muted); font-size:11px; display:block; margin-top:12px }
+.check-results h2 { font-size:15px; font-weight:600; margin:0 }
+.check-results p { margin:5px 0; font-size:13px; color:var(--muted) }
+.check-results p strong { color:var(--ink) }
+.check-marks { display:flex; flex-wrap:wrap; gap:4px; margin:12px 0 7px }
+.check-marks button { display:grid; place-items:center; width:27px; height:27px; border:0; border-radius:4px; color:var(--muted); background:var(--surface-3) }
+.check-marks .flag { color:var(--warn); background:var(--warn-soft) }
+.check-marks button:hover { outline:1px solid currentColor }

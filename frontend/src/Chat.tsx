@@ -1,93 +1,196 @@
-import { useEffect, useRef, useState } from "react";
-import { api, ChatAnswer, RunInfo } from "./api";
+import { ReactNode, useEffect, useRef, useState } from "react";
+import { api, ArBucket, ChatAnswer, KpiRow, RunInfo } from "./api";
+import { sourceLabel } from "./SourcePanel";
 import { useLoad } from "./useLoad";
-import { Badge, Icon, OpenRefs, PageHead } from "./ui";
+import { Badge, Icon, money, OpenRefs, PageHead, pct } from "./ui";
+import "./evidence.css";
 
-type Turn = { q: string; a?: ChatAnswer; error?: string };
+type Turn = { question: string; request: string; answer?: ChatAnswer; error?: string; parent?: number };
+type Prompt = { icon: string; topic: string; question: string; context: string };
 
-const EXAMPLES = [
-  ["clock", "Attendance", "Which building has the highest call-out rate, and how many shifts were affected?"],
-  ["billing", "Coverage billing", "Which filled coverage shifts are still waiting for an invoice?"],
-  ["building", "Staffing", "Which buildings are below their contracted headcount, and by how much?"],
-  ["doc", "Receivables", "How much is overdue, and which open invoices are oldest?"],
-];
+const bucketNames: Record<string, string> = {
+  current: "current", "1_30": "1–30 days past due", "31_60": "31–60 days past due",
+  "61_90": "61–90 days past due", over_90: "over 90 days past due",
+};
+
+function investigations(rows: KpiRow[], aging: ArBucket[]) {
+  const prompts: Prompt[] = [];
+  const attendance = [...rows].filter(row => row.figures.scheduled_shifts > 0 && Number.isFinite(Number(row.figures.callout_rate)))
+    .sort((a, b) => Number(b.figures.callout_rate) - Number(a.figures.callout_rate))[0];
+  if (attendance) prompts.push({ icon: "clock", topic: "Attendance", context: `${pct(attendance.figures.callout_rate)} call-out rate`,
+    question: `How many shifts at ${attendance.building} had a call-out, and how many were filled?` });
+  const unbilled = [...rows].filter(row => row.figures.unbilled_coverage_count > 0)
+    .sort((a, b) => Number(b.figures.unbilled_coverage_dollars) - Number(a.figures.unbilled_coverage_dollars))[0];
+  if (unbilled) prompts.push({ icon: "billing", topic: "Coverage billing", context: `${unbilled.figures.unbilled_coverage_count} unbilled shift${unbilled.figures.unbilled_coverage_count === 1 ? "" : "s"}`,
+    question: `Which shifts at ${unbilled.building} account for its unbilled coverage? Show the dates and amounts in a table.` });
+  const staffing = [...rows].sort((a, b) => a.figures.headcount_variance - b.figures.headcount_variance)[0];
+  if (staffing) prompts.push({ icon: "building", topic: "Staffing", context: `${staffing.figures.active_headcount} active · ${staffing.figures.contracted_headcount} contracted`,
+    question: `How does active headcount at ${staffing.building} compare with its contract?` });
+  const receivables = [...aging].reverse().find(bucket => bucket.refs.length && bucketNames[bucket.bucket]);
+  if (receivables) prompts.push({ icon: "doc", topic: "Receivables", context: `${money(receivables.open_amount)} · ${bucketNames[receivables.bucket]}`,
+    question: `Which documents make up the accounts receivable balance classified as ${bucketNames[receivables.bucket]}? List the customer, document and open amount.` });
+  return prompts;
+}
+
+function inline(text: string) {
+  return text.split(/(\*\*[^*\n]+\*\*|`[^`\n]+`)/g).map((part, i) => {
+    if (part.startsWith("**") && part.endsWith("**")) return <strong key={i}>{part.slice(2, -2)}</strong>;
+    if (part.startsWith("`") && part.endsWith("`")) return <code key={i}>{part.slice(1, -1)}</code>;
+    return part;
+  });
+}
+
+function cells(line: string) {
+  return line.trim().replace(/^\||\|$/g, "").split(/(?<!\\)\|/).map(cell => cell.trim().replace(/\\\|/g, "|"));
+}
+
+function tableStart(lines: string[], i: number) {
+  if (!lines[i]?.includes("|") || !lines[i + 1]?.includes("|")) return false;
+  const headings = cells(lines[i]);
+  const divider = cells(lines[i + 1]);
+  return headings.length > 1 && headings.length === divider.length && divider.every(cell => /^:?-{3,}:?$/.test(cell));
+}
+
+const bullet = /^\s*([-*•]|\d+[.)])\s+(.+)$/;
+const heading = /^#{1,6}\s+(.+)$/;
+
+function AnswerText({ text }: { text: string }) {
+  const lines = text.trim().split(/\r?\n/);
+  const blocks: ReactNode[] = [];
+  for (let i = 0; i < lines.length;) {
+    const start = i;
+    const line = lines[i].trim();
+    if (!line) { i++; continue; }
+    if (tableStart(lines, i)) {
+      const headings = cells(line);
+      const rows = [];
+      i += 2;
+      while (i < lines.length && lines[i].includes("|") && cells(lines[i]).length === headings.length) rows.push(cells(lines[i++]));
+      blocks.push(<div className="answer-table" key={start} tabIndex={0} role="region" aria-label="Answer table"><table>
+        <thead><tr>{headings.map((cell, j) => <th key={j} scope="col">{inline(cell)}</th>)}</tr></thead>
+        <tbody>{rows.map((row, j) => <tr key={j}>{row.map((cell, k) => <td key={k}>{inline(cell)}</td>)}</tr>)}</tbody>
+      </table></div>);
+    } else if (bullet.test(line)) {
+      const ordered = /^\d/.test(line);
+      const items = [];
+      while (i < lines.length) {
+        const matched = bullet.exec(lines[i]);
+        if (!matched || ordered !== /^\d/.test(matched[1])) break;
+        items.push(<li key={i}>{inline(matched[2])}</li>); i++;
+      }
+      blocks.push(ordered ? <ol key={start} start={parseInt(line, 10)}>{items}</ol> : <ul key={start}>{items}</ul>);
+    } else if (heading.test(line)) {
+      blocks.push(<h3 key={start}>{inline(line.replace(heading, "$1"))}</h3>); i++;
+    } else {
+      const paragraph = [line]; i++;
+      while (i < lines.length && lines[i].trim() && !bullet.test(lines[i]) && !heading.test(lines[i].trim()) && !tableStart(lines, i)) paragraph.push(lines[i++].trim());
+      blocks.push(<p key={start}>{inline(paragraph.join("\n"))}</p>);
+    }
+  }
+  return <div className="answer-prose">{blocks}</div>;
+}
 
 export function Chat({ onOpen, run }: { onOpen: OpenRefs; run: RunInfo | null }) {
   const [turns, setTurns] = useState<Turn[]>([]);
   const [q, setQ] = useState("");
+  const [replyTo, setReplyTo] = useState<number>();
   const [busy, setBusy] = useState(false);
+  const busyRef = useRef(false);
+  const input = useRef<HTMLInputElement>(null);
+  const tail = useRef<HTMLDivElement>(null);
   const portfolio = useLoad(api.kpis);
-  const topUnbilled = [...(portfolio.data?.buildings ?? [])].sort((a,b) => Number(b.figures.unbilled_coverage_dollars) - Number(a.figures.unbilled_coverage_dollars))[0];
-  const examples = EXAMPLES.map(([icon, label, question]) => [icon, label, icon === "billing" && topUnbilled?.figures.unbilled_coverage_count
-    ? `Which shifts at ${topUnbilled.building} account for its unbilled coverage, and how much is each worth?` : question]);
-  const end = useRef<HTMLDivElement>(null);
-  useEffect(() => { if (turns.length) end.current?.scrollIntoView({ behavior: "smooth", block: "end" }); }, [turns]);
+  const prompts = portfolio.data ? investigations(portfolio.data.buildings, portfolio.data.ar_aging) : [];
+  useEffect(() => { if (turns.length) tail.current?.scrollIntoView({ block: "nearest" }); }, [turns]);
 
-  const ask = async (question: string) => {
-    if (!question.trim() || busy) return;
-    setBusy(true);
-    setQ("");
-    setTurns((t) => [...t, { q: question }]);
-    try {
-      const a = await api.chat(question);
-      setTurns((t) => t.map((x, i) => (i === t.length - 1 ? { ...x, a } : x)));
-    } catch (e) {
-      setTurns((t) => t.map((x, i) => (i === t.length - 1 ? { ...x, error: String(e) } : x)));
-    } finally {
-      setBusy(false);
+  async function submit(question: string, retryIndex?: number) {
+    const text = question.trim();
+    if (!text || busyRef.current) return;
+    const previous = replyTo === undefined ? undefined : turns[replyTo];
+    let request = text;
+    if (retryIndex !== undefined) request = turns[retryIndex].request;
+    else if (previous?.answer?.answerable) {
+      const context = `\n\nEarlier question: ${previous.question.slice(0, 320)}\nEarlier answer: ${previous.answer.answer}`;
+      request = (text + context).slice(0, 2000);
     }
-  };
+    const index = retryIndex ?? turns.length;
+    busyRef.current = true; setBusy(true);
+    if (retryIndex === undefined) {
+      setTurns(current => [...current, { question: text, request, parent: replyTo }]);
+      setQ(""); setReplyTo(undefined);
+    } else setTurns(current => current.map((turn, i) => i === index ? { ...turn, error: undefined, answer: undefined } : turn));
+    try {
+      const answer = await api.chat(request);
+      if (!answer.answer?.trim() || !Array.isArray(answer.citations) || !Array.isArray(answer.rejected_citations) || !Array.isArray(answer.queries)
+        || (answer.answerable && (!answer.citations.length || answer.rejected_citations.length))) throw new Error("The response did not include a verified answer.");
+      setTurns(current => current.map((turn, i) => i === index ? { ...turn, answer } : turn));
+    } catch (reason) {
+      setTurns(current => current.map((turn, i) => i === index ? { ...turn, error: reason instanceof Error ? reason.message : String(reason) } : turn));
+    } finally { busyRef.current = false; setBusy(false); }
+  }
 
-  const composer = (
-    <form className="ask-bar" onSubmit={(e) => { e.preventDefault(); ask(q); }}>
-        <input value={q} onChange={(e) => setQ(e.target.value)} placeholder="Ask about the portfolio…" disabled={busy} aria-label="Question" />
-        <button className="btn" disabled={busy || !q.trim()}>Ask <Icon name="arrow" size={14} /></button>
-      </form>
-  );
+  function editQuestion(text: string, parent?: number) {
+    setReplyTo(parent); setQ(text);
+    requestAnimationFrame(() => input.current?.focus());
+  }
 
-  return (
-    <div className="task-page chat-workspace evidence-workspace">
-      <PageHead title="Ask the data" />
-      <div className="chat-scope"><span>Service period <b>{run?.period ?? "Unavailable"}</b></span>{portfolio.data && <span>{portfolio.data.buildings.length} buildings</span>}</div>
-      {turns.length === 0 && composer}
-      {turns.length === 0 && (
-        <section className="investigations"><h2>Questions to investigate</h2><div className="investigation-list">
-          {examples.map(([icon, label, e]) => (
-            <button key={e} className="suggest" onClick={() => ask(e)} disabled={busy}><span className="suggest-title"><Icon name={icon}/>{label}</span><span>{e}</span><Icon name="arrow" size={14}/></button>
-          ))}
-        </div></section>
-      )}
-      <div className="chat-log" aria-live="polite">
-        {turns.map((t, i) => (
-          <div key={i} className="stack" style={{ gap: 10 }}>
-            <div className="bubble-q">{t.q}</div>
-            <div className="bubble-a">
-              {!t.a && !t.error && <div className="muted small"><span className="skeleton" style={{ display: "inline-block", width: 180, height: 12 }} /> Querying the records…</div>}
-              {t.error && <div className="crit small">{t.error}</div>}
-              {t.a && (
-                <>
-                  {!t.a.answerable && <Badge tone="warn" icon="info">The data cannot answer this</Badge>}
-                  <div style={{ whiteSpace: "pre-wrap" }}>{t.a.answer}</div>
-                  {t.a.citations.length > 0 && (
-                    <div style={{ display: "flex", gap: 8, alignItems: "center", flexWrap: "wrap" }}>
-                      <button className="btn ghost sm" onClick={() => onOpen(t.q, t.a!.citations)}><Icon name="link" size={12} />{t.a.citations.length} cited record{t.a.citations.length === 1 ? "" : "s"}</button>
-                      <div className="citation-list">{t.a.citations.slice(0, 4).map(c => <button key={JSON.stringify([c.source,c.ref])} className="citation" onClick={() => onOpen(t.q, [c])}><Icon name="doc" size={12}/><span>{c.source}</span><b translate="no">{c.ref}</b></button>)}</div>
-                    </div>
-                  )}
-                  {t.a.rejected_citations.length > 0 && <div className="xs warn">Dropped {t.a.rejected_citations.length} citation{t.a.rejected_citations.length > 1 ? "s" : ""} that do not exist in the data.</div>}
-                  {t.a.queries.length > 0 && (
-                    <details><summary className="xs muted" style={{ cursor: "pointer" }}>{t.a.queries.length} read-only quer{t.a.queries.length === 1 ? "y" : "ies"} run</summary>
-                      <div className="stack" style={{ gap: 6, marginTop: 6 }}>{t.a.queries.map((x, j) => <pre key={j} className="json">{x}</pre>)}</div>
-                    </details>
-                  )}
-                </>
-              )}
-            </div>
+  const composer = <div className="analytics-composer">
+    {replyTo !== undefined && <div className="reply-context"><span>Following up on <b>{turns[replyTo].question}</b></span>
+      <button className="link small" aria-label="Remove follow-up context" onClick={() => setReplyTo(undefined)}><Icon name="x" size={14} /></button></div>}
+    <form className="ask-bar" onSubmit={event => { event.preventDefault(); submit(q); }}>
+      <input ref={input} value={q} onChange={event => setQ(event.target.value)} maxLength={replyTo === undefined ? 2000 : 1350}
+        placeholder={replyTo === undefined ? "Ask about the portfolio…" : "Ask a follow-up…"} aria-label="Question" />
+      <button className="btn" type="submit" disabled={busy || !q.trim()}>Ask <Icon name="arrow" size={14} /></button>
+    </form>
+  </div>;
+
+  return <div className="task-page chat-workspace evidence-workspace">
+    <PageHead title="Ask the data">Investigate staffing, billing and receivables using the records from this service period.</PageHead>
+    <div className="chat-scope"><span>Service period <b translate="no">{run?.period ?? "Unavailable"}</b></span>
+      {portfolio.data && <span>{portfolio.data.buildings.length} building{portfolio.data.buildings.length === 1 ? "" : "s"}</span>}</div>
+    {!turns.length && <>{composer}
+      <section className="investigations analytics-investigations"><h2>Questions to investigate</h2>
+        {portfolio.error ? <div className="analytics-status" role="alert"><span>Portfolio questions could not be loaded.</span><button className="link small" onClick={portfolio.reload}>Retry</button></div>
+        : portfolio.loading ? <p className="small muted" role="status">Loading portfolio figures…</p>
+        : !prompts.length ? <p className="small muted">No building figures or open receivables are available for suggested questions.</p>
+        : <div className="investigation-list analytics-prompts">{prompts.map(prompt =>
+          <button className="suggest analytics-prompt" key={prompt.topic} onClick={() => submit(prompt.question)}>
+            <span className="suggest-title"><Icon name={prompt.icon} />{prompt.topic}</span>
+            <span className="prompt-question">{prompt.question}</span><span className="prompt-context">{prompt.context}</span><span className="prompt-arrow"><Icon name="arrow" size={14} /></span>
+          </button>)}</div>}
+      </section></>}
+    {turns.length > 0 && <><div className="chat-log" role="log" aria-label="Conversation" aria-live="polite">
+      {turns.map((turn, i) => {
+        const answer = turn.answer;
+        const sources = answer ? [...new Map(answer.citations.map(ref => [JSON.stringify([ref.source, ref.ref]), ref])).values()] : [];
+        const serviceUnavailable = answer && !answer.answerable && /ANTHROPIC_API_KEY|could not be reached|could not be validated/i.test(answer.answer);
+        return <article key={i} className="analytics-turn">
+          <div className="bubble-q">{turn.parent !== undefined && <small>Follow-up</small>}{turn.question}</div>
+          <div className="bubble-a analytics-answer">
+            {!answer && !turn.error && <div className="analytics-status" role="status"><Icon name="clock" />Querying the records…</div>}
+            {turn.error && <div className="analytics-problem" role="alert"><strong>Could not complete this question.</strong><p>{turn.error}</p>
+              <button className="btn ghost sm" disabled={busy} onClick={() => submit(turn.question, i)}>Retry question</button></div>}
+            {answer && <>
+              {answer.answerable ? <div className="answer-label"><Icon name="chat" size={15} />Answer</div>
+              : <Badge tone="warn" icon="info">{serviceUnavailable ? "Answer service unavailable" : "The data cannot answer this"}</Badge>}
+              <AnswerText text={answer.answer} />
+              {sources.length > 0 && <section className="answer-evidence">
+                <div className="answer-evidence-heading"><h3>Cited records</h3><button className="link small" onClick={() => onOpen(turn.question, sources)}><Icon name="link" size={12} />View all {sources.length}</button></div>
+                <div className="citation-list">{sources.map(ref => <button key={JSON.stringify([ref.source, ref.ref])} className="citation"
+                  onClick={() => onOpen(turn.question, [ref])}><Icon name="doc" size={12} /><span>{sourceLabel(ref.source)}</span><b translate="no">{ref.ref}</b></button>)}</div>
+              </section>}
+              {answer.rejected_citations.length > 0 && <p className="xs warn">{answer.rejected_citations.length} unverified reference{answer.rejected_citations.length === 1 ? " was" : "s were"} excluded.</p>}
+              {answer.queries.length > 0 && <details className="answer-queries"><summary>{answer.queries.length} read-only quer{answer.queries.length === 1 ? "y" : "ies"} run</summary>
+                {answer.queries.map((query, j) => <pre key={j} className="json" translate="no">{query}</pre>)}</details>}
+              <div className="answer-actions">
+                {answer.answerable ? <button className="link small" disabled={busy} onClick={() => editQuestion("", i)}>Ask a follow-up <Icon name="arrow" size={12} /></button>
+                : <button className="link small" disabled={busy} onClick={() => editQuestion(turn.question, turn.parent)}>Edit question</button>}
+                {serviceUnavailable && <button className="link small" disabled={busy} onClick={() => submit(turn.question, i)}>Retry question</button>}
+              </div>
+            </>}
           </div>
-        ))}
-        <div ref={end} />
-      </div>
-      {turns.length > 0 && composer}
-    </div>
-  );
+        </article>;
+      })}
+      <div ref={tail} />
+    </div>{composer}</>}
+  </div>;
 }

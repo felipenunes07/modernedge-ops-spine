@@ -1,5 +1,5 @@
 import { useState } from "react";
-import { noticeHours } from "./Absences";
+import { noticeHours, payrollOutcome } from "./Absences";
 import { Absence, Coverage, Ref } from "./api";
 import { Code, CODE_LABEL, Icon, money, money0, OpenRefs, PAID, pct, shortDate } from "./ui";
 
@@ -32,13 +32,20 @@ export function Pipeline({ absences, coverage, exceptions, go }: {
   const chat = absences.filter((a) => a.source === "area_manager_chat").length;
   const phone = absences.length - chat;
   const written = absences.filter((a) => a.decision === "written");
-  const held = absences.length - written.length;
-  const paid = written.filter((a) => a.code && PAID.has(a.code)).length;
+  const outcomes = absences.map(payrollOutcome);
+  const held = outcomes.filter(o => o.key === "held" || o.key === "deciding").length;
+  const posted = outcomes.filter(o => o.key === "posted").length;
+  const receipts = new Map<string, number>();
+  for (const outcome of outcomes) {
+    if (outcome.key === "posted" || outcome.key === "held" || outcome.key === "deciding") continue;
+    receipts.set(outcome.label, (receipts.get(outcome.label) ?? 0) + 1);
+  }
+  const receiptSummary = [...receipts].map(([label, count]) => count + " " + label.toLowerCase()).join(" · ");
   const codes = new Map<string, number>();
   written.forEach((a) => a.code && codes.set(a.code, (codes.get(a.code) ?? 0) + 1));
   const open = coverage.filter((c) => c.status !== "CANCELLED");
   const filled = coverage.filter((c) => c.status === "FILLED");
-  const billable = filled.filter((c) => n(c.billable) > 0);
+  const billable = filled.filter((c) => c.billable !== null);
   const invoiced = billable.filter((c) => c.invoice_ref);
   const unbilled = billable.filter((c) => !c.invoice_ref);
   const unbilledAmt = unbilled.reduce((s, c) => s + n(c.billable), 0);
@@ -47,11 +54,11 @@ export function Pipeline({ absences, coverage, exceptions, go }: {
 
   const steps: Step[] = [
     { n: 1, title: "Call-outs received", value: String(absences.length), detail: `${phone} by phone or voicemail, ${chat} in the managers' chat`,
-      foot: <span className="pl-mini">{exceptions} data issues logged, none silent</span>, onClick: go.quality },
+      foot: <span className="pl-mini">{exceptions} data issues logged</span>, onClick: go.quality },
     { n: 2, title: "Coded by Article 14", value: `${order.length} codes`, detail: "Eligibility, then 4-hour notice, then balance, in date order",
       foot: <span className="pl-codes">{order.map(([c, k]) => <span key={c} title={`${c} ${CODE_LABEL[c] ?? ""}: ${k}`} className={`pl-code ${PAID.has(c) ? "paid" : c === "LTN" ? "late" : ""}`} style={{ flexGrow: k / total }} />)}</span>,
       onClick: go.absences },
-    { n: 3, title: "Written to payroll", value: `${written.length}`, detail: `${paid} paid, ${written.length - paid} unpaid, each written exactly once`,
+    { n: 3, title: "Payroll readback", value: `${posted} posted`, detail: receiptSummary || "No additional payroll outcomes",
       tone: held ? "warn" : "good",
       foot: held ? <button className="pl-flag warn" onClick={(e) => { e.stopPropagation(); go.review(); }}><Icon name="clock" size={12} />{held} held for a person</button> : <span className="pl-mini good">nothing waiting</span>,
       onClick: go.absences },
@@ -109,7 +116,7 @@ export function DailyChart({ absences, onDay }: { absences: Absence[]; onDay: (d
     <section className="card">
       <div className="card-head">
         <div><h2>Call-outs per working day</h2><div className="sub">{busiest ? <>Busiest day {shortDate(busiest.d)} with {busiest.list.length} people out. </> : null}Click a day for who and why.</div></div>
-        <div className="legend"><span><i className="seg-margin" />Paid code</span><span><i className="seg-labor" />Unpaid code</span><span><i style={{ background: "var(--warn)" }} />Held for review</span></div>
+        <div className="legend"><span><i className="seg-margin" />Paid code</span><span><i className="seg-labor" />Unpaid code</span><span><i style={{ background: "var(--warn)" }} />Other decisions</span></div>
       </div>
       <div className="dchart" role="img" aria-label="Call-outs per working day">
         <div className="dchart-grid">{[...Array(max + 1)].map((_, i) => <span key={i} style={{ bottom: `${(i / max) * 100}%` }}><em>{i}</em></span>)}</div>
@@ -154,9 +161,9 @@ export function Featured({ pick, onJourney }: { pick: { a: Absence; c?: Coverage
   const steps = [
     { k: "Message", v: a.source === "area_manager_chat" ? "Managers' chat" : "Reception log", s: a.received_at ? `${shortDate(a.received_at)} ${a.received_at.slice(11, 16)}` : "" },
     { k: "Rule", v: a.code ? <><Code code={a.code} /> {CODE_LABEL[a.code]}</> : "-", s: a.rule ?? "" },
-    { k: "Payroll", v: a.submission_id ?? "-", s: a.final_status ? a.final_status.toLowerCase() : "written once" },
+    { k: "Payroll", v: a.submission_id ?? "-", s: payrollOutcome(a).label },
     ...(c ? [{ k: "Coverage", v: c.covering_name ?? "-", s: `${c.fill_type === "OT" ? "overtime" : "floater"} · ${c.posting_id}` },
-      { k: "Invoice", v: money(c.billable), s: c.invoice_ref ?? "" }] : []),
+      { k: "Invoice", v: c.billable === null ? "Unavailable" : money(c.billable), s: c.invoice_ref ?? "No matched invoice" }] : []),
   ];
   return (
     <section className="card featured">
@@ -172,7 +179,7 @@ export function Featured({ pick, onJourney }: { pick: { a: Absence; c?: Coverage
       </ol>
       {h !== null && (
         <div className="featured-notice">
-          <div className="small"><b>{h.toFixed(1)} hours</b> of notice before the {a.shift?.toLowerCase()} shift. Article 14.9 needs 4, so {h >= 4 ? "the notice rule is met" : "it is coded late notice"}.</div>
+          <div className="small"><b>{h.toFixed(1)} hours</b> of notice before the {a.shift?.toLowerCase()} shift. Article 14.9 needs 4, so {h >= 4 ? "the notice rule is met" : "notice was below four hours"}.</div>
           <div className="notice-bar" style={{ height: 12 }}>
             <span className={`fill ${h < 4 ? "late" : ""}`} style={{ width: `${Math.min(100, Math.max(0, (h / 24) * 100))}%` }} />
             <span className="req" style={{ left: `${(4 / 24) * 100}%` }} />

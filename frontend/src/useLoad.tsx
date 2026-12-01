@@ -1,16 +1,29 @@
-import { ReactNode, useCallback, useEffect, useState } from "react";
+import { ReactNode, useCallback, useEffect, useRef, useState } from "react";
 
 /** Load once; a failure is shown as a failure, never as an empty list. */
 export function useLoad<T>(fn: () => Promise<T>, deps: unknown[] = []) {
   const [data, setData] = useState<T | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [loading, setLoading] = useState(true);
+  const generation = useRef(0);
   const reload = useCallback(() => {
+    const request = ++generation.current;
     setLoading(true);
     setError(null);
-    fn().then((d) => { setData(d); setLoading(false); }, (e) => { setError(String(e)); setLoading(false); });
+    fn().then(result => {
+      if (generation.current !== request) return;
+      setData(result);
+      setLoading(false);
+    }, error => {
+      if (generation.current !== request) return;
+      setError(String(error));
+      setLoading(false);
+    });
   }, deps); // eslint-disable-line react-hooks/exhaustive-deps
-  useEffect(reload, [reload]);
+  useEffect(() => {
+    reload();
+    return () => { generation.current++; };
+  }, [reload]);
   return { data, error, loading, reload };
 }
 

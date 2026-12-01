@@ -1,6 +1,7 @@
-import { useEffect, useState } from "react";
+import { KeyboardEvent, useEffect, useMemo, useState } from "react";
 import { api, Ref, SourceRecord } from "./api";
-import { Badge, Drawer, money } from "./ui";
+import { Drawer, Icon, money } from "./ui";
+import "./evidence.css";
 
 const LABELS: Record<string, string> = {
   employee: "HR roster", punch: "Time clock punch", reception_log: "Reception call-out log",
@@ -9,97 +10,148 @@ const LABELS: Record<string, string> = {
   dispatch_worker: "Dispatch worker", payroll_employee: "Payroll employee", invoice_line: "Invoice register line",
   gl_line: "General ledger line", ar_document: "Open receivable", contract: "Client agreement, as amended",
   contract_document: "Contract document", exception: "Exception", labor_budget: "Labor budget row", paf: "Personnel Action Form",
-  finance_customer: "ERP customer", finance_site: "ERP site", dispatch_site: "Dispatch site", ta_site_code: "Time clock site code",
+  finance_customer: "ERP customer", finance_site: "ERP site", finance_entity: "ERP entity", dispatch_site: "Dispatch site",
+  payroll_code: "Payroll code", ta_site_code: "Time clock site code",
 };
 
-/** One line that says what a record is, so a list of 90 ledger lines is readable before anything is expanded. */
-function summary(r: SourceRecord): string {
-  const d = r.data as Record<string, unknown>;
-  const s = (k: string) => (d[k] === null || d[k] === undefined ? "" : String(d[k]));
-  switch (r.source) {
-    case "invoice_line": return `${s("invoice")} · ${s("site")} · ${s("type").toLowerCase()} · ${money(s("amount"))} · ${s("description")}`;
-    case "gl_line": return `${s("entity")} dept ${s("dept")} · ${s("account_name").toLowerCase()} · week ending ${s("week_ending")} · ${money(s("amount"))}`;
-    case "ar_document": return `${s("doc_type")} ${s("doc_no")} · ${s("customer")} · due ${s("due_date") || "n/a"} · ${money(s("amount"))}`;
-    case "employee": return `${s("first_name")} ${s("last_name")} · ${s("job_class")} · ${s("employment_type").toLowerCase()} · ${s("resolved_home_building") || s("home_location")}`;
-    case "punch": return `${s("name")} · ${s("kind")} · ${s("at").replace("T", " ")} · ${s("site_text")}`;
-    case "dispatch_posting": return `${s("posting_id")} · ${s("shift_date")} ${s("shift")} · ${s("reason").toLowerCase()} · ${s("status").toLowerCase()} · for ${s("absent_employee_text")}`;
-    case "reception_log": case "area_manager_chat": return `${s("caller")}: ${s("text")}`;
-    case "contract": return `${s("name")} · ${s("client")} · ${s("pricing").toLowerCase().replace("_", " ")}`;
-    default: return Object.values(d).filter((v) => typeof v === "string" || typeof v === "number").slice(0, 4).join(" · ");
-  }
+const fieldLabel = (key: string) => key.replace(/_/g, " ").replace(/\bid\b/gi, "ID").replace(/^./, first => first.toUpperCase());
+export const sourceLabel = (source: string) => LABELS[source] ?? fieldLabel(source);
+const recordKey = ({ source, ref }: Ref) => JSON.stringify([source, ref]);
+const recordCount = (count: number) => `${count} record${count === 1 ? "" : "s"}`;
+const PAGE_SIZE = 40;
+
+const previewFields: Record<string, string[]> = {
+  invoice_line: ["invoice", "site", "type", "amount", "description"],
+  gl_line: ["entity", "dept", "account_name", "week_ending", "amount"],
+  ar_document: ["doc_type", "doc_no", "customer", "due_date", "amount"],
+  employee: ["first_name", "last_name", "job_class", "employment_type", "resolved_home_building"],
+  punch: ["name", "kind", "at", "site_text"], contract: ["name", "client", "pricing"],
+  dispatch_posting: ["shift_date", "shift", "reason", "status", "absent_employee_text"],
+  reception_log: ["caller", "text"], area_manager_chat: ["caller", "text"],
+};
+
+function preview(record: SourceRecord) {
+  const { data } = record;
+  return (previewFields[record.source] ?? Object.keys(data)).flatMap(key => {
+    const value = data[key];
+    if ((typeof value !== "string" && typeof value !== "number") || String(value).trim() === "") return [];
+    return [key === "amount" && Number.isFinite(Number(value)) ? money(value) : String(value)];
+  }).slice(0, 5).join(" · ");
 }
 
-function Value({ v }: { v: unknown }) {
-  if (v === null || v === undefined || v === "") return <span className="faint">none</span>;
-  if (Array.isArray(v) || typeof v === "object") return <pre className="json">{JSON.stringify(v, null, 2)}</pre>;
-  return <span>{String(v)}</span>;
+function Value({ value }: { value: unknown }) {
+  if (value === "" || value == null) return <span className="muted">No value</span>;
+  if (Array.isArray(value)) return value.length
+    ? <ul className="source-values">{value.map((item, index) => <li key={index}><Value value={item} /></li>)}</ul>
+    : <span className="muted">Empty list</span>;
+  if (typeof value === "object") return <Fields data={value as Record<string, unknown>} />;
+  return <span className="source-value">{String(value)}</span>;
+}
+
+function Fields({ data }: { data: Record<string, unknown> }) {
+  const fields = Object.entries(data);
+  if (!fields.length) return <p className="small muted">No fields were stored.</p>;
+  return <dl className="source-fields">{fields.map(([key, value]) =>
+    <div key={key}><dt title={key}>{fieldLabel(key)}</dt><dd><Value value={value} /></dd></div>
+  )}</dl>;
+}
+
+function navigateRows(event: KeyboardEvent<HTMLDivElement>) {
+  const target = event.target;
+  if (!(target instanceof HTMLButtonElement) || !target.classList.contains("source-toggle")) return;
+  const rows = Array.from(event.currentTarget.querySelectorAll<HTMLButtonElement>(".source-toggle"));
+  const index = rows.indexOf(target);
+  let next = index;
+  switch (event.key) {
+    case "ArrowDown": next = Math.min(index + 1, rows.length - 1); break;
+    case "ArrowUp": next = Math.max(index - 1, 0); break;
+    case "Home": next = 0; break;
+    case "End": next = rows.length - 1; break;
+    default: return;
+  }
+  event.preventDefault();
+  rows[next]?.focus();
 }
 
 export function SourcePanel({ title, refs, onClose }: { title: string; refs: Ref[]; onClose: () => void }) {
-  const [records, setRecords] = useState<SourceRecord[] | null>(null);
-  const [error, setError] = useState<string | null>(null);
-  const [open, setOpen] = useState<string | null>(null);
+  const requested = useMemo(() => [...new Map(refs.map(ref => [recordKey(ref), ref])).values()]
+    .sort((a, b) => sourceLabel(a.source).localeCompare(sourceLabel(b.source)) || a.ref.localeCompare(b.ref, undefined, { numeric: true })), [refs]);
+  const [records, setRecords] = useState<Map<string, SourceRecord> | null>(null);
+  const [error, setError] = useState("");
+  const [attempt, setAttempt] = useState(0);
+  const [open, setOpen] = useState("");
+  const [search, setSearch] = useState("");
+  const [source, setSource] = useState("");
+  const [limit, setLimit] = useState(PAGE_SIZE);
 
   useEffect(() => {
-    setRecords(null); setError(null); setOpen(null);
-    if (!refs.length) { setRecords([]); return; }
     let active = true;
-    async function readBatches() {
-      const result: SourceRecord[] = [];
-      for (let i = 0; i < refs.length && active; i += 500) {
-        result.push(...await api.sources(refs.slice(i, i + 500)));
+    setRecords(null); setError(""); setSearch(""); setSource(""); setLimit(PAGE_SIZE); setOpen("");
+    async function read() {
+      const found = new Map<string, SourceRecord>();
+      for (let i = 0; i < requested.length && active; i += 500) {
+        const batch = await api.sources(requested.slice(i, i + 500));
+        batch.forEach(record => found.set(recordKey(record), record));
       }
-      return result;
-    }
-    readBatches().then((r) => {
       if (!active) return;
-      const sorted = [...r].sort((a, b) => (a.source + a.ref).localeCompare(b.source + b.ref, undefined, { numeric: true }));
-      setRecords(sorted);
-      if (sorted.length === 1) setOpen(`${sorted[0].source}/${sorted[0].ref}`);
-    }, (e) => { if (active) setError(String(e)); });
+      setRecords(found);
+      if (found.size === 1 && requested.length === 1) setOpen(recordKey(requested[0]));
+    }
+    read().catch(reason => { if (active) setError(String(reason)); });
     return () => { active = false; };
-  }, [refs]);
+  }, [requested, attempt]);
 
-  const groups = new Map<string, SourceRecord[]>();
-  (records ?? []).forEach((r) => groups.set(r.source, [...(groups.get(r.source) ?? []), r]));
-  const missing = records ? refs.filter((r) => !records.some((x) => x.source === r.source && x.ref === r.ref)) : [];
+  const entries = useMemo(() => requested.map(ref => {
+    const key = recordKey(ref);
+    const record = records?.get(key);
+    const summary = record ? preview(record) : "";
+    const searchable = [ref.source, sourceLabel(ref.source), ref.ref, summary, JSON.stringify(record?.data)].join(" ").toLowerCase();
+    return { ...ref, key, record, summary, searchable };
+  }), [requested, records]);
+  const sourceTypes = [...new Set(requested.map(ref => ref.source))];
+  const query = search.trim().toLowerCase();
+  const matches = entries.filter(entry => (!source || entry.source === source) && entry.searchable.includes(query));
+  const visible = matches.slice(0, limit);
+  const missing = entries.filter(entry => !entry.record).length;
 
-  return (
-    <Drawer onClose={onClose} head={
-      <>
-        <div className="eyebrow">Where this figure comes from</div>
-        <h2 style={{ marginTop: 2 }}>{title}</h2>
-        <div className="small muted" style={{ marginTop: 4 }}>{refs.length} source record{refs.length === 1 ? "" : "s"}, exactly as the system read them</div>
-      </>
-    }>
-      {error && <div className="card load-error"><strong>Could not load the records.</strong><span className="muted">{error}</span></div>}
-      {!records && !error && <div className="stack">{[0, 1, 2].map((i) => <div key={i} className="skeleton" style={{ height: 44 }} />)}</div>}
-      {refs.length === 0 && <p className="empty">No contributing records are available for this selection.</p>}
-      {[...groups.entries()].map(([source, list]) => (
-        <section key={source} style={{ marginBottom: 16 }}>
-          <div style={{ display: "flex", gap: 8, alignItems: "center", marginBottom: 8 }}>
-            <Badge tone="info">{LABELS[source] ?? source}</Badge><span className="small muted">{list.length}</span>
-          </div>
-          {list.map((r) => {
-            const k = `${r.source}/${r.ref}`;
-            const isOpen = open === k;
-            return (
-              <div key={k} className="record" style={{ padding: 0 }}>
-                <button className="rowlink" style={{ width: "100%", padding: "9px 12px", display: "flex", gap: 10, fontWeight: 500 }} onClick={() => setOpen(isOpen ? null : k)} aria-expanded={isOpen}>
-                  <span className="mono muted" style={{ flex: "none" }}>{r.ref}</span>
-                  <span className="small" style={{ overflow: "hidden", textOverflow: "ellipsis", whiteSpace: isOpen ? "normal" : "nowrap" }}>{summary(r)}</span>
+  return <Drawer onClose={onClose} head={<>
+    <div className="eyebrow">Source evidence</div><h2 className="source-origin">{title}</h2>
+    <div className="small muted">{requested.length} source record{requested.length === 1 ? "" : "s"}</div>
+  </>}>
+    {error ? <div className="card load-error" role="alert"><strong>Could not load the records.</strong>
+      <span className="muted">{error}</span><button className="btn ghost sm" onClick={() => setAttempt(value => value + 1)}>Retry</button></div>
+    : !records ? <p className="small muted" role="status">Loading source records…</p>
+    : !requested.length ? <p className="empty">No contributing records are available for this selection.</p>
+    : <div className="source-explorer">
+      <div className="source-filters">
+        <label>Find a record<input type="search" aria-label="Search source records" placeholder="Record ID or text" value={search}
+          onChange={event => { setSearch(event.target.value); setLimit(PAGE_SIZE); }} /></label>
+        <label>Source type<select aria-label="Source type" value={source} onChange={event => { setSource(event.target.value); setLimit(PAGE_SIZE); }}>
+          <option value="">All sources</option>{sourceTypes.map(type => <option value={type} key={type}>{sourceLabel(type)}</option>)}
+        </select></label>
+      </div>
+      <div className="source-status" role="status"><span>{recordCount(matches.length)}{source || query ? ` of ${requested.length}` : ""}</span>
+        {missing > 0 && <span className="warn">{missing} unavailable in storage</span>}</div>
+      {!matches.length && <div className="source-empty"><p>No records match these filters.</p><button className="link small"
+        onClick={() => { setSearch(""); setSource(""); setLimit(PAGE_SIZE); }}>Clear filters</button></div>}
+      <div onKeyDown={navigateRows}>
+        {visible.map((entry, index) => {
+          const expanded = entry.key === open;
+          return <div key={entry.key}>
+            {(index === 0 || entry.source !== visible[index - 1].source) && <h3 className="source-group">{sourceLabel(entry.source)}</h3>}
+            <div className="record source-record">
+              {entry.record ? <>
+                <button className="rowlink source-toggle" aria-expanded={expanded} onClick={() => setOpen(expanded ? "" : entry.key)}>
+                  <span className="source-copy"><b className="mono" translate="no">{entry.ref}</b>{entry.summary && <span>{entry.summary}</span>}</span>
+                  <span className="source-chevron" aria-hidden="true">›</span>
                 </button>
-                {isOpen && (
-                  <div style={{ padding: "0 12px 10px" }}>
-                    <table className="kv"><tbody>{Object.entries(r.data).map(([kk, v]) => <tr key={kk}><th>{kk}</th><td><Value v={v} /></td></tr>)}</tbody></table>
-                  </div>
-                )}
-              </div>
-            );
-          })}
-        </section>
-      ))}
-      {missing.length > 0 && <p className="crit small">Not found in the stored sources: {missing.map((m) => `${m.source}/${m.ref}`).join(", ")}</p>}
-    </Drawer>
-  );
+                {expanded && <Fields data={entry.record.data} />}
+              </> : <div className="source-missing"><Icon name="alert" size={15} /><div><b className="mono" translate="no">{entry.ref}</b><p>Record unavailable in storage.</p></div></div>}
+            </div>
+          </div>;
+        })}
+      </div>
+      {visible.length < matches.length && <button className="btn ghost sm" onClick={() => setLimit(value => value + PAGE_SIZE)}>Show {Math.min(PAGE_SIZE, matches.length - visible.length)} more records</button>}
+    </div>}
+  </Drawer>;
 }

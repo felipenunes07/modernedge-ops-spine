@@ -1,8 +1,9 @@
-import { useEffect, useMemo, useRef, useState } from "react";
-import { Absence, api, DaySummary, KpiRow, ShiftView } from "./api";
-import { Badge, Card, Code, Icon, Meter, money, money0, OpenRefs, pct, Person, SourcesLink, Tone, hhmm, shortDate } from "./ui";
+import { Fragment, useEffect, useMemo, useRef, useState } from "react";
+import { api, DaySummary, KpiRow, RosterRow, ShiftView } from "./api";
+import { Badge, Card, Code, Icon, money, money0, OpenRefs, pct, Person, SourcesLink, Tone, hhmm, shortDate } from "./ui";
 import "./buildings.css";
-import { initialShift, ShiftCoverage } from "./ShiftCoverage";
+import "./executive.css";
+import { initialShift, Shift, ShiftCoverage, ShiftNavigator } from "./ShiftCoverage";
 import { Loadable, useLoad } from "./useLoad";
 
 const STATUS: Record<string, { label: string; tone: Tone }> = {
@@ -21,10 +22,10 @@ function BuildingLedger({ k, onOpen }: { k: KpiRow; onOpen: OpenRefs }) {
   const metrics: [string, string, keyof KpiRow["refs"]][] = [
     ["Revenue", money(f.revenue), "revenue"],
     ["Labor cost", money(f.labor_cost), "labor_cost"],
-    ["Gross margin", pct(f.gross_margin_pct), "gross_margin"],
+    ["Gross margin", f.gross_margin_pct === "" || Number(f.revenue) !== 0 ? pct(f.gross_margin_pct) : "No revenue", "gross_margin"],
     ["Unbilled coverage", money(f.unbilled_coverage_dollars), "unbilled_coverage_dollars"],
-    ["Call-out rate", pct(f.callout_rate), "callout_shifts"],
-    ["Dispatch fill rate", pct(f.fill_rate), "fill_rate"],
+    ["Call-out rate", f.scheduled_shifts ? pct(f.callout_rate) : "No shifts", "callout_shifts"],
+    ["Dispatch fill rate", k.refs.fill_rate?.length ? pct(f.fill_rate) : "No postings", "fill_rate"],
     ["Overtime", `${Number(f.overtime_hours)} h · ${money0(f.overtime_dollars)}`, "overtime_hours"],
   ];
   return <section className="ops-panel"><h2>Monthly figures</h2>
@@ -47,48 +48,60 @@ function BuildingDirectory({ rows, current, select, onOpen }: { rows: KpiRow[]; 
   </section>;
 }
 
-function Roster({ view, onOpen, journeyFor }: { view: ShiftView; onOpen: OpenRefs; journeyFor: (employeeId: string | null) => (() => void) | null }) {
-  const onPost = view.on_post ?? 0;
-  const contracted = view.contracted ?? 0;
-  return (
-    <Card flush title={`${shortDate(view.date)} · ${view.shift === "DAY" ? "Day shift 07:00 to 15:00" : "Night shift 16:00 to 00:00"}`}
-      className="roster-panel" sub="Shift roster"
-      actions={
-        <div style={{ minWidth: 220 }}>
-          <div className="small" style={{ display: "flex", justifyContent: "space-between", marginBottom: 4 }}>
-            <span className="muted">On post</span><span className="strong tnum">{onPost} of {contracted} contracted</span>
-          </div>
-          <Meter value={onPost} max={contracted} tone={onPost < contracted - 1 ? "crit" : onPost < contracted ? "warn" : undefined} />
-        </div>
-      }>
-      <div className="table-wrap">
-        <table className="t">
-          <thead><tr><th>Person</th><th>Status</th><th className="r">In</th><th className="r">Out</th><th>Why</th><th>Code</th><th /></tr></thead>
-          <tbody>
-            {view.rows.map((r, i) => {
-              const s = STATUS[r.status] ?? { label: r.status, tone: "neutral" as Tone };
-              const nextDay = r.clock_out && r.clock_out.slice(0, 10) !== view.date;
-              const journey = r.status === "absent" ? journeyFor(r.employee_id) : null;
-              return (
-                <tr key={i} className={journey ? "clickable" : ""} onClick={journey ?? undefined}>
-                  <td><Person name={r.employee_name ?? "Nobody"} sub={r.role === "assigned" ? "Assigned" : r.role === "covering" ? "Covering" : r.role} /></td>
-                  <td><Badge tone={s.tone}>{s.label}</Badge></td>
-                  <td className="r tnum">{hhmm(r.clock_in)}</td>
-                  <td className="r tnum">{hhmm(r.clock_out)}{nextDay && <span className="xs muted"> +1</span>}</td>
-                  <td className="small">{r.why}</td>
-                  <td><Code code={r.code} /></td>
-                  <td className="r nowrap">
-                    {journey && <button className="link small" onClick={(e) => { e.stopPropagation(); journey(); }}><Icon name="arrow" size={12} />journey</button>}{" "}
-                    <SourcesLink title={`${r.employee_name ?? "Open post"} on ${view.date}`} refs={r.refs} onOpen={onOpen} />
-                  </td>
-                </tr>
-              );
-            })}
-          </tbody>
-        </table>
-      </div>
-    </Card>
-  );
+function Roster({ view, onOpen, journeyFor }: { view: ShiftView; onOpen: OpenRefs; journeyFor: (row: RosterRow) => (() => void) | null }) {
+  const [filter, setFilter] = useState<"all" | "exceptions" | "covering">("all");
+  const [query, setQuery] = useState("");
+  const [expanded, setExpanded] = useState<RosterRow | null>(null);
+  const exception = (row: RosterRow) => ["absent", "no punch", "unexpected punch"].includes(row.status) || row.role === "open post";
+  const groups = { all: view.rows, exceptions: view.rows.filter(exception), covering: view.rows.filter(row => row.role === "covering") };
+  const term = query.trim().toLowerCase();
+  const shown = groups[filter].filter(row => [row.employee_name, row.employee_id, row.posting_id, row.code, row.why].some(v => v?.toLowerCase().includes(term)) || !term);
+  const shiftLabel = view.shift === "DAY" ? "Day shift" : "Night shift";
+  return <Card flush title="Shift roster" className="roster-panel exec-roster people-roster"
+    sub={`${shortDate(view.date)} · ${shiftLabel} · ${view.shift === "DAY" ? "07:00–15:00" : "16:00–00:00 next day"}`}>
+    <nav className="register-tabs" aria-label="Roster entries">
+      {([["all","All entries"], ["exceptions","Attendance exceptions"], ["covering","Covering"]] as const).map(([key, label]) =>
+        <button key={key} aria-pressed={filter === key} onClick={() => setFilter(key)}>{label} <b>{groups[key].length}</b></button>)}
+    </nav>
+    <div className="exec-roster-controls">
+      <input type="search" value={query} onChange={e => setQuery(e.target.value)} aria-label="Search shift roster" placeholder="Find a person, code or posting"/>
+      <span aria-live="polite">{shown.length} {shown.length === 1 ? "entry" : "entries"}</span>
+    </div>
+    <div className="table-wrap" role="region" aria-label="Shift roster table" tabIndex={0}>
+      <table className="t"><thead><tr><th>Person / post</th><th>Attendance</th><th>Time clock</th><th className="person-evidence-head">Evidence</th></tr></thead>
+        <tbody>{shown.map((r, index) => {
+          const status = STATUS[r.status] ?? { label: r.status, tone: "neutral" as Tone };
+          const nextDay = r.clock_out && r.clock_out.slice(0, 10) !== view.date;
+          const journey = r.status === "absent" ? journeyFor(r) : null;
+          const open = expanded === r;
+          const role = r.role === "assigned" ? "Assigned" : r.role === "covering" ? "Covering" : r.role;
+          const records = <div className="exec-row-actions">{journey && <button className="link small" onClick={journey}>Journey <Icon name="arrow" size={12}/></button>}
+            <SourcesLink title={`${r.employee_name ?? "Open post"} · ${view.date} · ${shiftLabel}`} refs={r.refs} onOpen={onOpen} label="Sources"/>
+          </div>;
+          return <Fragment key={`${r.employee_id}|${r.posting_id}|${r.role}|${index}`}>
+            <tr className={open ? "person-open" : ""}>
+              <td><button className="roster-person" aria-expanded={open} aria-label={`${open ? "Close" : "Inspect"} ${r.employee_name ?? "open post"}`} onClick={() => setExpanded(open ? null : r)}>
+                <i aria-hidden="true">›</i><Person name={r.employee_name ?? "Open post"} sub={role}/></button></td>
+              <td><Badge tone={status.tone}>{status.label}</Badge>{r.code && <small className="roster-code">{r.code}</small>}</td>
+              <td className="tnum nowrap">{r.clock_in || r.clock_out ? <>{hhmm(r.clock_in) || "—"} – {hhmm(r.clock_out) || "—"}{nextDay && <small className="muted"> +1</small>}</> : "—"}</td>
+              <td className="person-evidence">{records}</td>
+            </tr>
+            {open && <tr className="roster-record"><td colSpan={4}>
+              <div><dl>
+                <div><dt>Assignment</dt><dd>{role}</dd></div>
+                {r.employee_id && <div><dt>Employee ID</dt><dd>{r.employee_id}</dd></div>}
+                <div><dt>Attendance</dt><dd>{r.why || status.label}</dd></div>
+                {r.posting_id && <div><dt>Dispatch posting</dt><dd>{r.posting_id}</dd></div>}
+                {r.code && <div><dt>Payroll code</dt><dd><Code code={r.code}/></dd></div>}
+              </dl>{records}</div>
+            </td></tr>}
+          </Fragment>;
+        })}
+        {!shown.length && <tr><td colSpan={4} className="empty">{view.rows.length ? "No roster entries match these filters." : "No roster entries for this shift."}</td></tr>}
+        </tbody>
+      </table>
+    </div>
+  </Card>;
 }
 
 export function Buildings({ selected, select, onOpen, onJourney }: { selected: string | null; select: (b: string) => void; onOpen: OpenRefs; onJourney: (id: number) => void }) {
@@ -101,7 +114,10 @@ export function Buildings({ selected, select, onOpen, onJourney }: { selected: s
   const [day, setDay] = useState("");
   const [shift, setShift] = useState<"DAY" | "NIGHT">("NIGHT");
   const [view, setView] = useState<ShiftView | null>(null);
-  const [err, setErr] = useState<string | null>(null);
+  const [daysError, setDaysError] = useState<string | null>(null);
+  const [shiftError, setShiftError] = useState<string | null>(null);
+  const [daysAttempt, retryDays] = useState(0);
+  const [shiftAttempt, retryShift] = useState(0);
   const building = selected ?? kpis.data?.buildings[0]?.building ?? null;
 
   const validBuilding = Boolean(kpis.data?.buildings.some(b => b.building === building));
@@ -110,35 +126,43 @@ export function Buildings({ selected, select, onOpen, onJourney }: { selected: s
     if (!building || !validBuilding) return;
     let current = true;
     jump.current = false;
-    setErr(null); setDay(""); setView(null); setDays([]);
+    setDaysError(null); setShiftError(null); setDay(""); setView(null); setDays([]); setDaysLoaded("");
     api.days(building).then((d) => {
       if (!current) return;
       setDays(d); setDaysLoaded(building);
       const worst = initialShift(d);
       if (worst) { setDay(worst.date); setShift(worst.shift as "DAY" | "NIGHT"); }
-    }, (e) => { if (current) setErr(String(e)); });
+    }, (e) => { if (current) setDaysError(String(e)); });
     return () => { current = false; };
-  }, [building, validBuilding]);
+  }, [building, validBuilding, daysAttempt]);
   useEffect(() => {
     if (!building || !day || daysLoaded !== building) return;
     let current = true;
-    setView(null); setErr(null);
-    api.shift(building, day, shift).then(result => { if (current) setView(result); }, e => { if (current) setErr(String(e)); });
+    setView(null); setShiftError(null);
+    api.shift(building, day, shift).then(result => { if (current) setView(result); }, e => { if (current) setShiftError(String(e)); });
     return () => { current = false; };
-  }, [building, day, shift, daysLoaded]);
+  }, [building, day, shift, daysLoaded, shiftAttempt]);
 
   useEffect(() => {
     if (jump.current && view?.building === building && view.date === day && view.shift === shift) {
       jump.current = false;
       roster.current?.focus({ preventScroll: true });
-      roster.current?.scrollIntoView({ block: "start" });
+      roster.current?.scrollIntoView({ block: "nearest" });
     }
   }, [view, building, day, shift]);
 
-  const absenceIndex = useMemo(() => new Map((absences.data ?? []).filter((a: Absence) => a.employee_id && a.date).map((a) => [`${a.employee_id}|${a.date}`, a.id])), [absences.data]);
-  const journeyFor = (emp: string | null) => {
-    const id = emp ? absenceIndex.get(`${emp}|${day}`) : undefined;
+  const absencesBySource = useMemo(() => new Map((absences.data ?? []).map(a => [JSON.stringify([a.source, a.source_ref]), a.id])), [absences.data]);
+  const journeyFor = (row: RosterRow) => {
+    const id = row.refs.map(ref => absencesBySource.get(JSON.stringify([ref.source, ref.ref]))).find(absenceId => absenceId !== undefined);
     return id === undefined ? null : () => onJourney(id);
+  };
+
+  const pickShift = (date: string, next: Shift, inspect?: boolean) => {
+    if (inspect && view?.building === building && view.date === date && view.shift === next) {
+      roster.current?.focus({ preventScroll: true });
+      roster.current?.scrollIntoView({ block: "nearest" });
+    } else jump.current = Boolean(inspect);
+    setDay(date); setShift(next);
   };
 
   return (
@@ -151,8 +175,9 @@ export function Buildings({ selected, select, onOpen, onJourney }: { selected: s
           {d.buildings.map(b => <option key={b.building} value={b.building} translate="no">{b.building}</option>)}
         </select></label>;
         if (!k) return <Card title="Building not found" sub="Choose a building from this service period.">{picker}</Card>;
+        const hasDays = day && daysLoaded === k.building && days.length > 0;
         return (
-          <div className="ops-workspace">
+          <div className="ops-workspace site-operations">
             <header className="site-header">
               <div><div className="site-client">{k.client}</div><h1 translate="no">{k.building}</h1>
                 <p>{k.pricing === "COST_PLUS" ? "Cost-plus agreement" : "Fixed monthly fee"}<span>·</span>
@@ -161,20 +186,22 @@ export function Buildings({ selected, select, onOpen, onJourney }: { selected: s
               </div>
               {picker}
             </header>
-            <div className="operations-grid">
-              <div className="ops-column">
-                {err && <div className="card load-error" role="alert"><strong>Could not load shift records.</strong><span>{err}</span></div>}
-                {day && daysLoaded === k.building && days.length > 0 ? <ShiftCoverage key={k.building} days={days} day={day} shift={shift} pick={(date, s, inspect) => {
-                    if (inspect && view?.building === building && view.date === date && view.shift === s) {
-                      roster.current?.focus({ preventScroll: true });
-                      roster.current?.scrollIntoView({ block: "start" });
-                    } else jump.current = Boolean(inspect);
-                    setDay(date); setShift(s);
-                  }} />
-                  : !err && <p className="empty">{daysLoaded === k.building ? "No shift records in this period." : "Loading shift coverage…"}</p>}
-                {view && view.building === k.building && view.date === day && view.shift === shift && <div ref={roster} tabIndex={-1} aria-label="Selected shift roster"><Roster view={view} onOpen={onOpen} journeyFor={journeyFor} /></div>}
+            {daysError && <div className="card load-error" role="alert"><strong>Could not load shift coverage.</strong><span>{daysError}</span><button className="btn ghost sm" onClick={() => retryDays(n => n + 1)}>Retry</button></div>}
+            {hasDays ? <>
+              <ShiftNavigator days={days} day={day} shift={shift} pick={pickShift}/>
+              <div className="people-grid">
+                <div className="people-column">
+                  {shiftError && <div className="card load-error" role="alert"><strong>Could not load the selected roster.</strong><span>{shiftError}</span><button className="btn ghost sm" onClick={() => retryShift(n => n + 1)}>Retry</button></div>}
+                  {!shiftError && (!view || view.date !== day || view.shift !== shift) && <p className="empty" role="status">Loading selected roster…</p>}
+                  {view && view.building === k.building && view.date === day && view.shift === shift && <div ref={roster} tabIndex={-1} aria-label="Selected shift roster"><Roster view={view} onOpen={onOpen} journeyFor={journeyFor}/></div>}
+                  {absences.error && <div className="card load-error" role="alert"><strong>Could not load linked call-outs.</strong><button className="btn ghost sm" onClick={absences.reload}>Retry</button></div>}
+                </div>
+                <ShiftCoverage key={k.building} days={days} day={day} shift={shift} pick={pickShift}/>
               </div>
-              <div className="ops-column"><BuildingDirectory rows={d.buildings} current={k.building} select={select} onOpen={onOpen}/><BuildingLedger k={k} onOpen={onOpen}/></div>
+            </> : !daysError && <p className="empty" role="status">{daysLoaded === k.building ? "No shift records in this period." : "Loading shift coverage…"}</p>}
+            <div className="site-reference">
+              <BuildingLedger k={k} onOpen={onOpen}/>
+              <BuildingDirectory rows={d.buildings} current={k.building} select={select} onOpen={onOpen}/>
             </div>
           </div>
         );

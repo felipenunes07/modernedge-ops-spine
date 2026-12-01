@@ -4,6 +4,7 @@ import { Ref } from "./api";
 export type OpenRefs = (title: string, refs: Ref[]) => void;
 
 const PATHS: Record<string, string> = {
+  search: "M16 16l5 5M18 10a8 8 0 1 1-16 0 8 8 0 1 1 16 0z",
   overview: "M3 13h8V3H3v10zm0 8h8v-6H3v6zm10 0h8V11h-8v10zm0-18v6h8V3h-8z",
   building: "M4 21V5a2 2 0 0 1 2-2h8a2 2 0 0 1 2 2v4h2a2 2 0 0 1 2 2v10M4 21h16M8 7h4M8 11h4M8 15h4",
   payroll: "M16 3H8a2 2 0 0 0-2 2v16l3-2 3 2 3-2 3 2V5a2 2 0 0 0-2-2zM9 8h6M9 12h6",
@@ -159,6 +160,13 @@ export function Drawer({ onClose, wide, head, children }: { onClose: () => void;
   return (
       <dialog ref={dialog} className={`drawer ${wide ? "wide" : ""}`} aria-labelledby={label}
         onCancel={e => { e.preventDefault(); onClose(); }}
+        onKeyDown={e => {
+          if (e.key === "Escape") {
+            e.preventDefault();
+            e.stopPropagation();
+            onClose();
+          }
+        }}
         onClick={e => { if (e.target === e.currentTarget && e.clientX < e.currentTarget.getBoundingClientRect().left) onClose(); }}>
         <div className="drawer-head">
           <div id={label} style={{ minWidth: 0 }}>{head}</div>

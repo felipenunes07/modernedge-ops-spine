@@ -1,82 +1,76 @@
 import { useState, type ReactNode } from "react";
 import { Absence, ArBucket, api, KpiRow, Ref, RunInfo } from "./api";
+import { payrollOutcome } from "./Absences";
 import { Comparison } from "./Comparison";
 import { KpiTable } from "./KpiTable";
 import { DailyChart, Featured, PortfolioHeader, HeroStat, pickFeatured, Pipeline } from "./Story";
 import { Card, Code, CODE_LABEL, Icon, money, money0, OpenRefs, pct, SourcesLink, useTip } from "./ui";
 import { Loadable, useLoad } from "./useLoad";
 
-type Nav = { building: (name: string) => void; absences: (filter: { building?: string; date?: string }) => void; journey: (id: number) => void };
-type Alert = { tone: "crit" | "warn" | "info"; title: string; sub: string; refs: Ref[]; destination?: { page: "buildings"; building: string } | { page: "billing" | "review" | "quality" } };
+type Nav = { building: (name: string) => void; absences: (filter: { building?: string; date?: string; code?: string }) => void; journey: (id: number) => void };
+type PortfolioNav = Nav & { billing: (building?: string) => void; review: () => void; quality: () => void };
+type Alert = { tone: "crit" | "warn" | "info"; title: string; sub: string; refs: Ref[]; destination?: { page: "buildings" | "billing"; building: string } | { page: "review" | "quality" } };
 
 const n = (v: string | number) => Number(v);
 const BUCKET_LABEL: Record<string, string> = { current: "Not yet due", "1_30": "1 to 30 days", "31_60": "31 to 60 days", "61_90": "61 to 90 days", over_90: "Over 90 days" };
 
-function buildAlerts(rows: KpiRow[], ar: ArBucket[], run: RunInfo | null): Alert[] {
+function buildAlerts(rows: KpiRow[], ar: ArBucket[], run: RunInfo | null, records: Absence[] | null): Alert[] {
   const out: Alert[] = [];
   for (const r of rows) {
     const f = r.figures;
+    if (f.unbilled_coverage_count > 0) out.push({ tone: "crit", title: `${money(f.unbilled_coverage_dollars)} in unbilled coverage`, sub: `${r.building}: ${f.unbilled_coverage_count} covered shift${f.unbilled_coverage_count > 1 ? "s" : ""} without a matched invoice`, destination: { page: "billing", building: r.building }, refs: r.refs.unbilled_coverage_count ?? [] });
     if (f.headcount_variance < 0) out.push({ tone: "crit", title: `${r.building} is short ${-f.headcount_variance} post${f.headcount_variance < -1 ? "s" : ""}`, sub: `${f.active_headcount} permanent staff against ${f.contracted_headcount} contracted posts`, destination: { page: "buildings", building: r.building }, refs: r.refs.headcount_variance ?? [] });
-    if (f.unbilled_coverage_count > 0) out.push({ tone: "crit", title: `${money(f.unbilled_coverage_dollars)} of coverage never invoiced`, sub: `${r.building}: ${f.unbilled_coverage_count} covered shift${f.unbilled_coverage_count > 1 ? "s" : ""} missing from every invoice`, destination: { page: "billing" }, refs: r.refs.unbilled_coverage_count ?? [] });
     if (r.refs.fill_rate?.length && n(f.fill_rate) < 0.8) out.push({ tone: "warn", title: `${r.building} left ${pct(1 - n(f.fill_rate), 0)} of open shifts unfilled`, sub: `Fill rate ${pct(f.fill_rate)} on dispatch postings`, destination: { page: "buildings", building: r.building }, refs: r.refs.fill_rate ?? [] });
-    if (f.gross_margin_pct && n(f.gross_margin_pct) < 0.05) out.push({ tone: "warn", title: `${r.building} earns a ${pct(f.gross_margin_pct)} gross margin`, sub: `${money0(f.revenue)} revenue against ${money0(f.labor_cost)} labor`, destination: { page: "buildings", building: r.building }, refs: r.refs.gross_margin ?? [] });
+    if (f.gross_margin_pct !== "" && n(f.revenue) !== 0 && n(f.gross_margin_pct) < 0.05) out.push({ tone: "warn", title: `${r.building} earns a ${pct(f.gross_margin_pct)} gross margin`, sub: `${money0(f.revenue)} revenue against ${money0(f.labor_cost)} labor`, destination: { page: "buildings", building: r.building }, refs: r.refs.gross_margin ?? [] });
   }
-  for (const t of run?.ties ?? []) if (!t.ok) out.push({ tone: t.exact ? "crit" : "warn", title: `${t.scope}: ledger wages differ from the roster by ${money0(Math.abs(n(t.diff)))}`, sub: `${t.left_label} ${money0(t.left)} vs ${t.right_label} ${money0(t.right)}`, destination: { page: "quality" }, refs: t.refs ?? [] });
+  for (const t of run?.ties ?? []) if (!t.ok) out.push({ tone: t.exact ? "crit" : "warn", title: `${t.scope} · ${t.check} differs by ${money(Math.abs(n(t.diff)))}`, sub: `${t.left_label} ${money0(t.left)} vs ${t.right_label} ${money0(t.right)}`, destination: { page: "quality" }, refs: t.refs ?? [] });
   const over90 = ar.find((b) => b.bucket === "over_90");
   if (over90 && over90.open_amount > 0) out.push({ tone: "warn", title: `${money(over90.open_amount)} receivable over 90 days`, sub: "Oldest open invoices across both legal entities", refs: over90.refs ?? [] });
-  if (run && run.summary.held > 0) out.push({ tone: "info", title: `${run.summary.held} absence${run.summary.held > 1 ? "s" : ""} waiting for a reviewer`, sub: "Held, not written to payroll, until a person decides", destination: { page: "review" }, refs: [] });
+  const waiting = records?.filter(a => ["held", "deciding"].includes(payrollOutcome(a).key));
+  const held = waiting?.length ?? run?.summary.held ?? 0;
+  if (held) out.push({ tone: "info", title: `${held} payroll ${held === 1 ? "case" : "cases"} awaiting review`, sub: "Payroll submission is on hold for review", destination: { page: "review" }, refs: waiting?.map(a => ({ source: a.source, ref: a.source_ref })) ?? [] });
   const order = { crit: 0, warn: 1, info: 2 };
   return out.sort((a, b) => order[a.tone] - order[b.tone]);
 }
 
 function MoneyFlow({ rows, onOpen, go }: { rows: KpiRow[]; onOpen: OpenRefs; go: Nav }) {
-  const max = Math.max(...rows.map((r) => n(r.figures.revenue)), 1);
-  const { tip, bind } = useTip<string>();
-  return (
-    <Card title="Where each building's revenue goes" sub="Revenue split into labor cost and gross margin, service month"
-      actions={<div className="legend"><span><i className="seg-labor" />Labor cost</span><span><i className="seg-margin" />Gross margin</span></div>}>
-      <div className="money-rows">
-        {[...rows].sort((a, b) => n(b.figures.revenue) - n(a.figures.revenue)).map((r) => {
-          const f = r.figures;
-          const rev = n(f.revenue), labor = n(f.labor_cost), margin = Math.max(0, n(f.gross_margin));
-          const width = (rev / max) * 100;
-          return (
-            <div key={r.building} className="money-row">
-              <button className="rowlink" onClick={() => go.building(r.building)}>
-                <div className="mr-name">{r.building}</div>
-                <div className="mr-sub">{r.pricing === "COST_PLUS" ? "Cost plus" : "Fixed fee"} · {r.client}</div>
-              </button>
-              {f.labor_cost === "" ? <span className="muted small">Pending GL allocation</span> : <div className="tip-host" style={{ width: `${width}%` }}>
-                <div className="stackbar">
-                  <span className="seg-labor" style={{ width: `${(labor / rev) * 100}%` }} {...bind(`${r.building}|labor`)} tabIndex={0} role="img" aria-label={`${r.building} labor cost ${money(labor)}`}
-                    onClick={() => onOpen(`${r.building}: labor cost ${money(labor)}`, r.refs.labor_cost ?? [])} />
-                  <span className="seg-margin" style={{ width: `${(margin / rev) * 100}%` }} {...bind(`${r.building}|margin`)} tabIndex={0} role="img" aria-label={`${r.building} gross margin ${money(margin)}`}
-                    onClick={() => onOpen(`${r.building}: gross margin ${money(margin)}`, r.refs.gross_margin ?? [])} />
-                </div>
-                {tip?.startsWith(`${r.building}|`) && (
-                  <div className="tip" role="tooltip">
-                    {tip.endsWith("labor") ? <>Labor cost <b>{money(labor)}</b> <span className="tip-sub">({pct(labor / rev)} of revenue)</span></>
-                      : <>Gross margin <b>{money(margin)}</b> <span className="tip-sub">({pct(f.gross_margin_pct)})</span></>}
-                  </div>
-                )}
-              </div>}
-              <button className="mr-total figure" onClick={() => onOpen(`${r.building}: revenue ${money(rev)}`, r.refs.revenue ?? [])}>
-                {money0(rev)}<small>{pct(f.gross_margin_pct)} margin</small>
-              </button>
-            </div>
-          );
-        })}
-      </div>
-    </Card>
-  );
+  const amounts = rows.flatMap(r => [n(r.figures.revenue), n(r.figures.labor_cost)]);
+  const low = Math.min(0, ...amounts), high = Math.max(0, ...amounts);
+  const span = high - low || 1;
+  const measures = [["revenue", "Revenue"], ["labor_cost", "Labor cost"]] as const;
+  return <Card title="Revenue and labor cost" sub="Service-month invoice revenue and labor expense on the same dollar scale."
+    actions={<div className="legend"><span><i className="seg-margin"/>Revenue</span><span><i className="seg-labor"/>Labor cost</span></div>}>
+    <div className="exec-finance-head"><span>Building</span><span>Revenue / labor</span><span>Gross profit</span></div>
+    {[...rows].sort((a,b) => n(b.figures.revenue) - n(a.figures.revenue)).map(row => {
+      const f = row.figures;
+      return <div className="exec-finance-row" key={row.building}>
+        <button className="building-name" onClick={() => go.building(row.building)}><strong translate="no">{row.building}</strong>
+          <small>{row.pricing === "COST_PLUS" ? "Cost plus" : "Fixed fee"} · {row.client}</small></button>
+        <div className="exec-finance-measures">{measures.map(([key,label]) => {
+          const raw = f[key], value = n(raw);
+          return <button key={key} aria-label={`${row.building}, ${label}, ${money(raw)}. View sources`}
+            onClick={() => onOpen(`${row.building} · ${label} · ${money(raw)}`, row.refs[key] ?? [])}>
+            <span className="exec-finance-track" aria-hidden="true">{raw !== "" && <i className={key === "revenue" ? "seg-margin" : "seg-labor"}
+              style={{left: `${(Math.min(0,value) - low) / span * 100}%`, width: `${Math.abs(value) / span * 100}%`}}/>}</span>
+            <span>{raw === "" ? "Pending" : money0(raw)}</span>
+          </button>;
+        })}</div>
+        <button className="figure exec-gross-profit" onClick={() => onOpen(`${row.building} · gross profit`, row.refs.gross_margin ?? [])}>
+          {f.gross_margin === "" ? "Pending" : money(f.gross_margin)}
+          <small>{f.gross_margin_pct === "" ? "Shared department" : n(f.revenue) ? `${pct(f.gross_margin_pct)} margin` : "No revenue"}</small>
+        </button>
+      </div>;
+    })}
+    {!rows.length && <p className="empty">No financial records for this period.</p>}
+  </Card>;
 }
 
-function Attention({ alerts, onOpen, go }: { alerts: Alert[]; onOpen: OpenRefs; go: Nav & { billing: () => void; review: () => void; quality: () => void } }) {
+function Attention({ alerts, onOpen, go }: { alerts: Alert[]; onOpen: OpenRefs; go: PortfolioNav }) {
   const [all, setAll] = useState(false);
   const shown = all ? alerts : alerts.slice(0, 3);
   return (
-    <Card title="Needs attention" sub={`${alerts.length} flags across this service month`}>
-      <ul className="alerts">
+    <Card className="exec-attention" title="Needs attention" sub={`${alerts.length} items this month`}>
+      <ul className={`alerts ${all ? "expanded" : ""}`}>
         {shown.map((a, i) => (
           <li key={i} className={`alert a-${a.tone}`}>
             <span className="alert-ico"><Icon name={a.tone === "info" ? "info" : "alert"} size={13} /></span>
@@ -84,6 +78,7 @@ function Attention({ alerts, onOpen, go }: { alerts: Alert[]; onOpen: OpenRefs; 
               <div className="alert-title">{a.destination ? <button className="alert-action" onClick={() => {
                 const target = a.destination!;
                 if (target.page === "buildings") go.building(target.building);
+                else if (target.page === "billing") go.billing(target.building);
                 else go[target.page]();
               }}>{a.title}<Icon name="arrow" size={12}/></button> : a.title}</div>
               <div className="alert-sub">{a.sub}</div>
@@ -93,7 +88,7 @@ function Attention({ alerts, onOpen, go }: { alerts: Alert[]; onOpen: OpenRefs; 
         ))}
         {alerts.length === 0 && <li className="empty">Nothing needs attention.</li>}
       </ul>
-      {alerts.length > 3 && <button className="link small" style={{ marginTop: 8 }} onClick={() => setAll(!all)}>{all ? "Show fewer" : `Show all ${alerts.length}`}</button>}
+      {alerts.length > 1 && <button className={`link small exec-all-alerts ${alerts.length <= 3 ? "summary-only" : ""}`} aria-expanded={all} onClick={() => setAll(!all)}>{all ? "Show fewer" : `Show all ${alerts.length} items`}</button>}
     </Card>
   );
 }
@@ -119,9 +114,9 @@ function StaffingTable({ rows, go, onOpen }: { rows: KpiRow[]; go: Nav; onOpen: 
   </Card>;
 }
 
-function CalloutHeatmap({ rows, absences, go }: { rows: KpiRow[]; absences: Absence[]; go: Nav }) {
-  const days = [...new Set(absences.map((a) => a.date).filter(Boolean) as string[])];
-  const period = days.length ? days.sort()[0].slice(0, 7) : "";
+function CalloutHeatmap({ rows, absences, serviceMonth, go }: { rows: KpiRow[]; absences: Absence[]; serviceMonth?: string; go: Nav }) {
+  const dates = absences.flatMap(a => a.date ? [a.date] : []).sort();
+  const period = serviceMonth || dates[0]?.slice(0, 7) || "";
   const [y, m] = period.split("-").map(Number);
   const weekdays: string[] = [];
   if (y) for (let d = new Date(y, m - 1, 1); d.getMonth() === m - 1; d.setDate(d.getDate() + 1)) {
@@ -132,7 +127,7 @@ function CalloutHeatmap({ rows, absences, go }: { rows: KpiRow[]; absences: Abse
   const { tip, bind } = useTip<string>();
   const cols = `150px repeat(${weekdays.length}, minmax(22px, 1fr))`;
   return (
-    <Card title="Call-outs across the month" sub="Absences per building and working day; darker means more people out. Click a day to see who and why."
+    <Card title="Call-outs across the month" sub="Call-outs by building and working day. Select a date to inspect absence records."
       actions={<div className="legend"><span><i style={{ background: "var(--heat-0)", border: "1px solid var(--line)" }} />0</span><span><i style={{ background: "var(--heat-1)" }} />1</span><span><i style={{ background: "var(--heat-2)" }} />2</span><span><i style={{ background: "var(--heat-3)" }} />3+</span></div>}>
       <div className="table-wrap">
         <div className="heat" style={{ gridTemplateColumns: cols, minWidth: 150 + weekdays.length * 24 }}>
@@ -145,7 +140,7 @@ function CalloutHeatmap({ rows, absences, go }: { rows: KpiRow[]; absences: Abse
                 const k = `${r.building}|${d}`;
                 return (
                   <span key={d} className="tip-host">
-                    <button className={`heat-cell h${Math.min(list.length, 3)}`} style={{ width: "100%" }} {...bind(k)}
+                    <button disabled={!list.length} className={`heat-cell h${Math.min(list.length, 3)}`} style={{ width: "100%" }} {...bind(k)}
                       aria-label={`${r.building} ${d}: ${list.length} absent`}
                       onClick={() => list.length === 1 ? go.journey(list[0].id) : list.length > 1 && go.absences({ building: r.building, date: d })}>
                       {list.length > 0 ? list.length : ""}
@@ -153,7 +148,7 @@ function CalloutHeatmap({ rows, absences, go }: { rows: KpiRow[]; absences: Abse
                     {tip === k && (
                       <span className="tip" role="tooltip">
                         <b>{r.building}</b> · {new Date(`${d}T12:00`).toLocaleDateString("en-US", { weekday: "short", month: "short", day: "numeric" })}<br />
-                        {list.length === 0 ? <span className="tip-sub">No call-outs</span> : list.map((a) => <span key={a.id} style={{ display: "block" }}>{a.employee_name} · {a.code} {a.decision !== "written" ? "(held)" : ""}</span>)}
+                        {list.length === 0 ? <span className="tip-sub">No call-outs</span> : list.map((a) => <span key={a.id} style={{ display: "block" }}>{a.employee_name ?? "Unidentified"} · {a.code || "Uncoded"} · {payrollOutcome(a).label}</span>)}
                       </span>
                     )}
                   </span>
@@ -173,11 +168,12 @@ function FragmentRow({ name, children }: { name: string; children: ReactNode }) 
 
 function Receivables({ ar, onOpen }: { ar: ArBucket[]; onOpen: OpenRefs }) {
   const total = ar.reduce((s, b) => s + b.open_amount, 0);
+  const positiveBalance = ar.reduce((s, b) => s + Math.max(0, b.open_amount), 0);
   const tones = ["var(--heat-1)", "var(--heat-2)", "var(--heat-3)", "var(--warn)", "var(--crit)"];
   return (
     <Card title="Receivables by age" sub={`${money(total)} open at period end, both legal entities`}>
       <div className="stackbar" style={{ height: 14, marginBottom: 14 }}>
-        {ar.map((b, i) => b.open_amount > 0 && <span key={b.bucket} title={`${BUCKET_LABEL[b.bucket]}: ${money(b.open_amount)}`} style={{ width: `${(b.open_amount / total) * 100}%`, background: tones[i] }} />)}
+        {ar.map((b, i) => b.open_amount > 0 && <span key={b.bucket} title={`${BUCKET_LABEL[b.bucket]}: ${money(b.open_amount)}`} style={{ width: `${(b.open_amount / positiveBalance) * 100}%`, background: tones[i] }} />)}
       </div>
       <table className="t">
         <tbody>
@@ -194,7 +190,7 @@ function Receivables({ ar, onOpen }: { ar: ArBucket[]; onOpen: OpenRefs }) {
   );
 }
 
-export function Overview({ run, onOpen, go }: { run: RunInfo | null; onOpen: OpenRefs; go: Nav & { review: () => void; billing: () => void; quality: () => void } }) {
+export function Overview({ run, onOpen, go }: { run: RunInfo | null; onOpen: OpenRefs; go: PortfolioNav }) {
   const [section, setSection] = useState("Performance");
   const kpis = useLoad(api.kpis);
   const absences = useLoad(api.absences);
@@ -213,7 +209,11 @@ export function Overview({ run, onOpen, go }: { run: RunInfo | null; onOpen: Ope
         const marginText = sharedLabor && !laborTie ? "Pending allocation" : revenue ? pct(margin / revenue) : "No revenue";
         const callouts = sum("callout_shifts"), scheduled = sum("scheduled_shifts");
         const unbilled = sum("unbilled_coverage_dollars"), unbilledN = sum("unbilled_coverage_count");
-        const alerts = buildAlerts(rows, d.ar_aging, run);
+        const alerts = buildAlerts(rows, d.ar_aging, run, absences.data);
+        const understaffed = rows.filter(row => row.figures.headcount_variance < 0);
+        const shortages = understaffed.reduce((total, row) => total - row.figures.headcount_variance, 0);
+        const pastDue = d.ar_aging.filter(bucket => bucket.bucket !== "current");
+        const overdue = pastDue.reduce((total, bucket) => total + bucket.open_amount, 0);
         const monthName = run ? new Date(`${run.period}-15T12:00`).toLocaleDateString("en-US", { month: "long", year: "numeric" }) : "";
         const stats: HeroStat[] = [
           { label: "Revenue", value: money0(revenue), sub: "Invoiced for the service month", title: `Revenue ${money(revenue)}`, refs: refs("revenue") },
@@ -222,16 +222,33 @@ export function Overview({ run, onOpen, go }: { run: RunInfo | null; onOpen: Ope
           { label: "Unbilled coverage", value: money0(unbilled), sub: `${unbilledN} covered shift${unbilledN === 1 ? "" : "s"} awaiting billing`, tone: unbilledN ? "warn" : undefined, title: `Unbilled coverage · ${money(unbilled)}`, refs: refs("unbilled_coverage_count") },
         ];
         return (
-          <div className="stack portfolio">
+          <div className="stack portfolio exec-report">
             <PortfolioHeader month={monthName} buildings={rows.length} clients={d.clients.length} stats={stats} onOpen={onOpen} />
             <nav className="analysis-nav" aria-label="Portfolio analysis">
               {["Performance", "Workforce", "Financials", "Call-out journey", "All KPIs"].map(label =>
                 <button key={label} aria-pressed={section === label} onClick={() => setSection(label)}>{label}</button>)}
             </nav>
-            {section === "Performance" && <div className="performance-grid">
+            {section === "Performance" && <>
+              <div className="exec-decision-grid">
+                <KpiTable compact rows={rows} onOpen={onOpen} onBuilding={go.building}/>
+                <Attention alerts={alerts} onOpen={onOpen} go={go} />
+              </div>
+              <section className="exec-position" aria-label="Portfolio operating position">
+                <button onClick={() => setSection("Workforce")}>
+                  <span>Staffing shortfall</span><strong>{shortages} {shortages === 1 ? "post" : "posts"}</strong>
+                  <small>{understaffed.length} of {rows.length} buildings below contract</small><Icon name="arrow" size={14}/>
+                </button>
+                <button onClick={() => onOpen("Portfolio overtime wages", refs("overtime_dollars"))}>
+                  <span>Overtime wages</span><strong>{money0(sum("overtime_dollars"))}</strong>
+                  <small>{sum("overtime_hours")} coverage hours</small><Icon name="link" size={13}/>
+                </button>
+                <button onClick={() => setSection("Financials")}>
+                  <span>Past-due receivables</span><strong>{money0(overdue)}</strong>
+                  <small>Net balance after the due date</small><Icon name="arrow" size={14}/>
+                </button>
+              </section>
               <Comparison rows={rows} onOpen={onOpen} onBuilding={go.building} />
-              <Attention alerts={alerts} onOpen={onOpen} go={go} />
-            </div>}
+            </>}
             {section === "Call-out journey" && <Loadable state={absences} what="call-outs">{(list) => (
               <Loadable state={coverage} what="coverage">{(cov) => {
                 const pick = pickFeatured(list, cov);
@@ -250,32 +267,36 @@ export function Overview({ run, onOpen, go }: { run: RunInfo | null; onOpen: Ope
 
             <StaffingTable rows={rows} go={go} onOpen={onOpen} />
 
-            <Loadable state={absences} what="call-outs">{(list) => <CalloutHeatmap rows={rows} absences={list} go={go} />}</Loadable>
+            <Loadable state={absences} what="call-outs">{(list) => <CalloutHeatmap rows={rows} absences={list} serviceMonth={run?.period} go={go} />}</Loadable>
 
-              <Card title="Payroll outcome" sub="Every call-out, coded under Article 14">
+              <Card title="Absence codes" sub="Article 14 decisions for this service month">
                 <Loadable state={absences} what="payroll">{(list) => {
                   const codes = new Map<string, number>();
-                  list.forEach((a) => a.code && a.decision === "written" && codes.set(a.code, (codes.get(a.code) ?? 0) + 1));
+                  list.forEach((a) => a.code && codes.set(a.code, (codes.get(a.code) ?? 0) + 1));
                   const max = Math.max(...codes.values(), 1);
-                  const held = list.filter((a) => a.decision !== "written").length;
+                  const outcomes = new Map<string, number>();
+                  for (const absence of list) {
+                    const { label } = payrollOutcome(absence);
+                    outcomes.set(label, (outcomes.get(label) ?? 0) + 1);
+                  }
                   return (
                     <div className="stack" style={{ gap: 8 }}>
                       {[...codes.entries()].sort((a, b) => b[1] - a[1]).map(([c, k]) => (
-                        <button key={c} className="money-row" style={{ gridTemplateColumns: "150px 1fr 40px" }} onClick={() => go.absences({})}>
+                        <button key={c} className="money-row" style={{ gridTemplateColumns: "150px 1fr 40px" }} onClick={() => go.absences({ code: c })}>
                           <span className="small"><Code code={c} /> <span className="muted">{CODE_LABEL[c] ?? c}</span></span>
                           <span className="stackbar" style={{ height: 10 }}><span className="seg-margin" style={{ width: `${(k / max) * 100}%` }} /></span>
                           <span className="r tnum strong">{k}</span>
                         </button>
                       ))}
                       <div className="small muted" style={{ marginTop: 4 }}>
-                        {list.length - held} written to payroll · <span className={held ? "warn strong" : ""}>{held} held for review</span>
+                        {[...outcomes].map(([label, count]) => `${count} ${label.toLowerCase()}`).join(" · ") || "No absence records this month."}
                       </div>
                     </div>
                   );
                 }}</Loadable>
               </Card>
             </>}
-            {section === "All KPIs" && <KpiTable rows={rows} onOpen={onOpen} />}
+            {section === "All KPIs" && <KpiTable rows={rows} onOpen={onOpen} onBuilding={go.building} />}
             {section === "Financials" && <>
             <MoneyFlow rows={rows} onOpen={onOpen} go={go} />
 
